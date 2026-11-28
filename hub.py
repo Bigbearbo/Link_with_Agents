@@ -72,6 +72,23 @@ SOLO_ROOMS = [("solo-nvidia", "我 vs 輝達", "nvidia"), ("solo-gemini", "我 v
 WORK_ROOMS = [("small-pool", "小模型工作群", "deepseek", "nvidia")]   # (id, 名字, 主持, 候補)；Codex 22:40 接入單 small-pool-room-20261119-2234
 import 中樞參數 as 參數  # 使用者 11-21 01:35：可調參數集中在 中樞參數.json（設定頁顯示、AI 讀 H:\Agent共用\中樞參數.md）
 MAX_HOPS = 4  # 每則使用者訊息後，AI 之間用 @名字 互相點名最多接力幾次
+import 延遲合併  # noqa: E402  工單 #273：待討論回覆先收著，等一段時間沒新的再合併叫醒
+_HUB_REF = []
+
+
+def _decide_flush(target, items):
+    """待討論回覆合併後送進主討論：一則照舊格式；多則合成一則，只叫醒一次。"""
+    if not _HUB_REF:
+        return
+    if len(items) == 1:
+        tid, text = items[0]
+        msg = f"（待討論 #{tid} 的回覆）{text}"
+    else:
+        msg = f"（待討論的回覆，共 {len(items)} 則，合併送出）\n" + "\n".join(f"- #{tid}：{text}" for tid, text in items)
+    _HUB_REF[0].room(MAIN).user_says(msg, "電腦", target)
+
+
+DECIDE_BATCH = 延遲合併.Batcher(delay=lambda: 參數.get("待討論合併秒數"), flush=_decide_flush)
 ICON = {"使用者": "🧑", "Claude": "🟠", "Codex": "🟢", "Gemini": "🔵", "輝達": "🟩", "DeepSeek": "🐋", "系統": "⚙️"}
 TG_HELP = ("直接說話：Claude、Codex 發表意見，Gemini 最後補充挑毛病（每個群組是獨立的討論房）\n"
            "/claude 問題、/codex 問題、/gemini 問題、/nvidia 問題、/deepseek 問題：只問一位（也可以開頭寫 @Gemini、@輝達、@DeepSeek）\n"
@@ -1796,7 +1813,8 @@ def make_handler(hub):
                 r = subprocess.run([sys.executable.replace("pythonw.exe", "python.exe"), "-X", "utf8", r"H:\Agent共用\待辦\待辦.py",
                                     "做", str(tid), "使用者回覆：" + text[:500]], capture_output=True, timeout=60,
                                    creationflags=0x08000000 if os.name == "nt" else 0)
-                hub.room(MAIN).user_says(f"（待討論 #{tid} 的回覆）{text}", "電腦", "claude")
+                # 工單 #273（使用者 11-23 06:17）：不再每則立刻叫醒，收著等「待討論合併秒數」內沒新回覆才合併推一次
+                DECIDE_BATCH.add("claude", (tid, text))
                 return self._json({"ok": r.returncode == 0})
             if p == "/api/agent_status":
                 # 視窗 agent：{"room", "text": "正在讀單…"} 顯示工作中＋這一步；{"done": true} 收掉
@@ -2877,6 +2895,8 @@ if __name__ == "__main__":
         webbrowser.open(f"http://127.0.0.1:{PORT}/?k={web_key()}")
         sys.exit(0)
     hub = Hub()
+    _HUB_REF.append(hub)
+    DECIDE_BATCH.start()
     server = ThreadingHTTPServer(("127.0.0.1", PORT), make_handler(hub))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{PORT}/?k={hub.key}"
