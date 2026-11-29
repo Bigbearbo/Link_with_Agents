@@ -287,8 +287,12 @@ def check():
             notes.append(f"🆕 [{code}] 負責 {owner}：{msg}")
         else:
             s.update(說明=msg, 最後=now, 次數=s.get("次數", 1) + 1)
-            if now - s.get("提醒", 0) > REMIND_SEC:
+            gap = REMIND_SEC
+            if code.startswith("工作過久:"):   # 11-30 流程優化員：群組 Codex 卡 19 小時只被提醒 4 次（每 6 小時）→ 改成 1、2、4、8… 小時加倍提醒
+                gap = min(REMIND_SEC, _P("工作過久首次提醒分", 60) * 60 * 2 ** s.get("提醒數", 0))
+            if now - s.get("提醒", 0) > gap:
                 s["提醒"] = now
+                s["提醒數"] = s.get("提醒數", 0) + 1
                 notes.append(f"⏰ 仍未解決 [{code}]（已 {(now - s['出現']) / 3600:.0f} 小時）負責 {owner}：{msg}")
     for code, s in st.items():
         if code.startswith("回報:"):
@@ -312,17 +316,25 @@ def check():
             kind = {"權限卡住": "權限", "工單停滯": "等人太久" if "等誰太久" in n else "沒進度",
                     "預期回應逾時": "等人太久", "常駐漏跑": "環境", "領單無成果": "沒進度", "工作過久": "沒進度", "額度將盡": "環境"}[m.group(1)]
             who = re.search(r"（負責 ([^，）]+)", n)
-            who = who.group(1) if who else m.group(2).split(":")[0] if m.group(1) == "權限卡住" else "?"
+            who = who.group(1) if who else m.group(2).split(":")[0] if m.group(1) in ("權限卡住", "工作過久") else "?"   # 工作過久原本記成「?」（#155）
             tk = re.search(r"#(\d+)", m.group(2))
             _km.add(who, kind, n[:400], int(tk.group(1)) if tk else None)
     except Exception:
         pass
-    stall = [n for n in notes if ("[工單停滯:" in n or "[預期回應逾時:" in n or "[領單無成果:" in n or "[工作過久:" in n) and not n.startswith("✅")]   # 已恢復的不叫醒（11-23 08:52 誤叫）
-    if stall:   # 使用者 11-23 01:03：工單卡住 → 通知 Claude 干預（走派報生的叫醒請求，一次巡檢只叫一次）
+    stall = [n for n in notes if ("[工單停滯:" in n or "[預期回應逾時:" in n or "[領單無成果:" in n) and not n.startswith("✅")]   # 已恢復的不叫醒（11-23 08:52 誤叫）
+    # 11-30 流程優化員：「工作過久」原本混在「工單停滯」叫醒裡（11-29 叫 Claude 37 次都標工單停滯，排在常態等待的 #330 後面）→ 卡 19 小時沒人看。
+    # 改成原因寫「AI卡住」、內容放最前面，讓收件的一眼分得出來（仍合成一筆：派報生同一人 10 分冷卻，分兩筆第二筆會被丟）。
+    stuck = [n for n in notes if "[工作過久:" in n and not n.startswith("✅")]
+    if stall or stuck:   # 使用者 11-23 01:03：工單卡住 → 通知 Claude 干預（走派報生的叫醒請求，一次巡檢只叫一次）
+        parts = []
+        if stuck:
+            parts.append("【AI 可能卡住，先處理】看它還有沒有輸出，沒有就叫停或改派：" + "；".join(s[:160] for s in stuck[:3]))
+        if stall:
+            parts.append(f"{len(stall)} 張工單停滯，照 H:\\Agent共用\\專案\\團隊系統\\工單停滯干預.md 處理：" + "；".join(s[:80] for s in stall[:5]))
         try:
             with open(os.path.join(HERE, "logs", "派報", "叫醒請求.jsonl"), "a", encoding="utf-8") as f:
-                f.write(json.dumps({"時間": time.strftime("%m-%d %H:%M"), "給": "Claude", "原因": "工單停滯",
-                                    "內容": f"{len(stall)} 張工單停滯，照 H:\\Agent共用\\專案\\團隊系統\\工單停滯干預.md 處理：" + "；".join(s[:80] for s in stall[:5])},
+                f.write(json.dumps({"時間": time.strftime("%m-%d %H:%M"), "給": "Claude",
+                                    "原因": "AI卡住（工作過久）" if stuck else "工單停滯", "內容": "｜".join(parts)},
                                    ensure_ascii=False) + "\n")
         except OSError:
             pass
