@@ -62,7 +62,9 @@ PERM_RW = (f"- 目前是可寫模式：你可以在 {WORKDIR} 內讀寫檔案、
            f"除非使用者明確要求。遵守 {WORKDIR}\\AGENTS.md。兩位都能寫檔，動手前先講好分工，避免同時改同一個檔案。"
            "大工作請先說預計做什麼，做完再詳細回報。\n"
            "- Claude 的權限：一般操作直接做；有安全疑慮的動作會被系統擋下，並自動請使用者在討論中按「允許一次」。"
-           "被擋下時，請用一兩句話說明你想做什麼、為什麼需要，然後停下來等使用者決定，不要繞路規避。\n")
+           "被擋下時，請用一兩句話說明你想做什麼、為什麼需要，然後停下來等使用者決定，不要繞路規避。\n"
+           "- 中樞重啟（使用者 11-22 19:33）：Claude 改完中樞程式可以自己決定重啟，不用先問。用 H:\\Claude用\\三方討論\\restart_when_idle.ps1 排閒時重啟，"
+           "-HubArgs 照目前中樞的啟動參數（先查正在跑的 hub.py 命令列，別自己猜 --write）；使用者那邊看得到倒數。\n")
 PERM_NOTE = {False: "【權限變更】已切回唯讀模式。" + PERM_RO, True: "【權限變更】已切換為可寫模式。" + PERM_RW}
 WORKDIR_NOTE = (f"【工作區變更】實驗已搬到 {WORKDIR}，之後讀寫都用這裡；D:\\Codex用 只是唯讀備份，不要再寫入。"
                 "若剛才有寫進 D:\\Codex用 的東西，請說明是哪些檔案。")
@@ -197,8 +199,28 @@ class Agent:
         self.proc.stdin.close()
         return err_chunks
 
+    # 子程序看門狗（11-30 04:1x 使用者「先搶救他一下，或是看一下是什麼bug」）：
+    # 機器人互相討論群的 codex exec resume 從 11-29 08:53 開始，說完最後一段話後就不再輸出、也不結束，
+    # 這裡原本「讀到 stdout 結束為止」沒有逾時，房間顯示「工作中」19 小時、後面的輪次全卡住。
+    # 現在：連續 IDLE_KILL 秒沒有任何新一行輸出 → 結束子程序；已說過的話照常貼出（msgs 不丟）。
+    IDLE_KILL = 1800
+
     def _lines(self):
-        for raw in self.proc.stdout:
+        proc, last = self.proc, [time.time()]
+
+        def watchdog():
+            while proc.poll() is None:
+                if time.time() - last[0] > self.IDLE_KILL:
+                    try:
+                        self.step(f"超過 {self.IDLE_KILL // 60} 分鐘沒有新輸出，中樞結束這次執行（看門狗）")
+                        proc.kill()
+                    except Exception:
+                        pass
+                    return
+                time.sleep(15)
+        threading.Thread(target=watchdog, daemon=True).start()
+        for raw in proc.stdout:
+            last[0] = time.time()
             line = raw.decode("utf-8", "replace").strip()
             if not line:
                 continue
