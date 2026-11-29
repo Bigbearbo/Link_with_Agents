@@ -345,6 +345,17 @@ class CodexAgent(Agent):
                           input_tokens=u.get("input_tokens"), cached_input=u.get("cached_input_tokens"),
                           output_tokens=u.get("output_tokens"), reasoning=u.get("reasoning_output_tokens"),
                           seconds=round(time.time() - (self.started or time.time()), 1))
+                # 11-30（Codex 04:16 查到）：卡住的那輪 08:55 就有 turn.completed，但 CLI 一直沒退出。
+                # 回合完成後給它 20 秒自己結束；還在就收掉，不再等 stdout 關閉。
+                p = self.proc
+                def _reap(p=p):
+                    time.sleep(20)
+                    if p and p.poll() is None:
+                        try:
+                            p.kill()
+                        except Exception:
+                            pass
+                threading.Thread(target=_reap, daemon=True).start()
             elif t in ("error", "turn.failed"):
                 errors.append(json.dumps(ev, ensure_ascii=False))
         rc, errtext = self._finish(err)
