@@ -89,7 +89,7 @@ def _decide_flush(target, items):
 
 
 DECIDE_BATCH = 延遲合併.Batcher(delay=lambda: 參數.get("待討論合併秒數"), flush=_decide_flush)
-ICON = {"使用者": "🧑", "Claude": "🟠", "Codex": "🟢", "Gemini": "🔵", "輝達": "🟩", "DeepSeek": "🐋", "系統": "⚙️"}
+ICON = {"使用者": "🧑", "Claude": "🟠", "Codex": "🟢", "電腦Codex": "💻", "Gemini": "🔵", "輝達": "🟩", "DeepSeek": "🐋", "系統": "⚙️"}
 TG_HELP = ("直接說話：Claude、Codex 發表意見，Gemini 最後補充挑毛病（每個群組是獨立的討論房）\n"
            "/claude 問題、/codex 問題、/gemini 問題、/nvidia 問題、/deepseek 問題：只問一位（也可以開頭寫 @Gemini、@輝達、@DeepSeek）\n"
            "開頭連續點名＝串接：@Gemini @輝達 問題（依序回答）；@all 或 @大家＝四位都回\n/more 2：讓他們再討論 2 輪\n"
@@ -584,7 +584,7 @@ class Room:
         # 中樞房間裡的 Codex 只在群聊名單、@Codex 接力時才出場。團隊參數「只問Codex轉電腦Codex」=0 可關掉。
         # 使用者 11-25 08:35：Telegram 要另一套設定（在 Telegram 說話＝人不在電腦旁）→ Telegram 來的照舊叫中樞房間的 Codex（即時回），
         # 網頁來的才轉電腦Codex；兩邊各一個團隊參數
-        if target == "codex" and len(picked) <= 1 and _team_param(
+        if target == "codex" and len(picked) <= 1 and not codex_relay_on() and _team_param(   # 12-01：新派單路接手（下面 run_turn）
                 "Telegram只問Codex轉電腦Codex" if src == "Telegram" else "只問Codex轉電腦Codex", 0 if src == "Telegram" else 1):
             try:
                 # 11-27 使用者「他手上沒在做事…是推送機制問題」：原本寫叫醒請求→派報生（約 1 分）→收件檔→電腦Codex 的監看
@@ -636,8 +636,57 @@ class Room:
                         + "。要換人：開頭寫 @名字，或 Telegram 用「開／關／先回 名字」。")
         self.chain([a for a in seq if not a.busy], direct=(len(picked) <= 1 and target in names and target != "dot"))
 
+    # ---------- 12-01：Codex 的回合派給電腦Codex（不跑綠色分身） ----------
+    def relay_codex(self, snapshot=None, why="群聊"):
+        """把這房最新一則（不算 Codex／系統）派給電腦Codex。房間＋原訊息編號去重：直接叫醒、重開補答、
+        pending 重跑、分身撞在一起都只派一次。電腦Codex 忙＝codex queue 排隊，不擋別人。"""
+        if snapshot is None:
+            with self.hub.lock:
+                snapshot = list(self.transcript)
+        idx = max((i for i, m in enumerate(snapshot)
+                   if m.get("who") not in ("Codex", "電腦Codex", "系統") and m.get("kind") != "silent"), default=None)
+        if idx is None:
+            return
+        key = f"{self.id}:{self.epoch}:{idx}"
+        msg = snapshot[idx]
+        with _relay_lock:
+            d = _relay_load()
+            if key in d and d[key].get("狀態") != "喚醒失敗":   # 喚醒失敗的下次觸發可以重試；其他狀態一律不重派
+                log(f"[{self.name}] 電腦Codex 派單 {key} 已派過（{d[key].get('狀態')}），不重派")
+                return
+            d[key] = {"房": self.name, "房id": self.id, "原訊息": f"{msg.get('who')}｜{msg.get('time', '')}｜{(msg.get('text') or '')[:200]}",
+                      "來由": why, "狀態": "派送中", "時間": time.strftime("%m-%d %H:%M:%S")}
+            _relay_save(d)
+        ctx = "\n\n".join(f"【{m['who']}｜{m.get('time', '')}】{(m.get('text') or '')[:1500]}"
+                          for m in snapshot[max(0, idx - 5):idx + 1] if m.get("kind") != "silent")
+        body = (f"房間「{self.name}」（room id：{self.id}）有一則要你回（{why}）。派單號：{key}\n"
+                f"請回在**同一個房間**（room id {self.id}），回覆開頭加「〔派單 {key}〕」；同一派單只回一次。\n\n"
+                f"最近的對話：\n{ctx}")
+        ok, err = False, "寫收件檔失敗"
+        try:
+            import 派報生
+            box = 派報生.inbox_drop("電腦Codex", body, f"中樞派單 {key}")
+            ok, err = _queue_codex_cli(f"【收件：中樞派單 {key}（{self.name}），請回在原房間】\n收件檔：{box}")
+        except Exception as e:
+            err = f"{type(e).__name__} {e}"[:160]
+        with _relay_lock:
+            d = _relay_load()
+            if key in d and d[key].get("狀態") == "派送中":
+                d[key]["狀態"] = "已派" if ok else "喚醒失敗"
+                if not ok:
+                    d[key]["錯誤"] = err
+                _relay_save(d)
+        if ok:
+            self.notice(f"已派給電腦Codex（派單 {key}，它忙的話會排隊，回覆會貼在這裡）。")
+        else:
+            self.notice(f"⚠ 叫醒電腦Codex 失敗（派單 {key}，狀態：喚醒失敗｜{err}）。收件檔{'已寫' if '收件' not in err else '沒寫成'}，"
+                        "它的收件監看可能會補；不會改叫綠色 Codex。")
+
     # ---------- 分身：主線在忙時，先回答新問題（只讀、不搶主線的對話） ----------
     def start_side(self, agent):
+        if agent is self.codex and codex_relay_on():   # 12-01：不開綠色 Codex 分身，改派電腦Codex
+            threading.Thread(target=self.relay_codex, kwargs={"why": "Codex 忙時的新訊息"}, daemon=True).start()
+            return True
         if agent.side is not None or agent in (self.gemini, self.nvidia, self.deepseek):  # Gemini 沒有分身：忙的話做完再回
             return False
         terminal = agent is self.claude and tb.terminal_alive()
@@ -824,6 +873,9 @@ class Room:
         return reply
 
     def run_turn(self, agent):
+        if agent is self.codex and codex_relay_on():   # 12-01：Codex 的回合＝派單給電腦Codex，馬上交棒，不擋 Claude／Gemini
+            self.relay_codex()
+            return
         threading.Thread(target=self.typing, daemon=True).start()
         with self.hub.lock:
             snapshot = list(self.transcript)
@@ -1856,6 +1908,12 @@ def make_handler(hub):
                             dialect.log_quirks(who, "(直接發言)", ["發言內容是 JSON 包裝"])
                     except ValueError:
                         pass
+                if who == "Codex" and codex_relay_on():   # 12-01：Codex 的席位＝電腦Codex；對上派單、同一派單只貼一次
+                    who = "電腦Codex"
+                    text, dup = relay_mark_reply(room, text)
+                    if dup:
+                        log(f"[{room.name}] 電腦Codex 同一派單第二次回覆，略過")
+                        return self._json({"ok": True, "duplicate": True})
                 if not text:
                     return self._json({"ok": False})
                 _nm = lambda s: re.sub(r"[\s*_`#>\-]", "", str(s or ""))[:400]   # 11-20 07:04／07:06：輝達同一段一則有粗體一則沒有 → 去掉排版符號再比
@@ -1868,7 +1926,7 @@ def make_handler(hub):
                         return self._json({"ok": True, "duplicate": True})
                     hub.seen_posts.append(cid)
                     del hub.seen_posts[:-200]
-                room.add(who, text, {"Codex": "App", "Gemini": "agy"}.get(who, ("子代理" if who in SUB_POSTERS else "雲端硬碟") if app_ai else "回覆"))
+                room.add(who, text, {"Codex": "App", "電腦Codex": "App", "Gemini": "agy"}.get(who, ("子代理" if who in SUB_POSTERS else "雲端硬碟") if app_ai else "回覆"))
                 if app_ai:  # 只認行首 @點名（有接力上限），不觸發 Claude／Codex 自動輪流
                     threading.Thread(target=room.auto_next, args=(None, text, app_ai), daemon=True).start()
                 if agent:  # 視窗 agent 行首 @誰 照常點名（有接力上限）；它自己不會被叫
@@ -2360,13 +2418,71 @@ def _queue_codex_cli(message):
     thread／codex.exe 讀他自己的設定 H:\\Codex用\\work\\inbox-watch\\config.json（唯讀）。"""
     try:
         cfg = json.load(open(r"H:\Codex用\work\inbox-watch\config.json", encoding="utf-8"))
-        r = subprocess.run([cfg["codex"], "queue", "--thread", cfg["thread"], "--message", message, "--resume"],
+        exe = cfg["codex"]
+        if not os.path.exists(exe):   # 12-01：Codex App 更新後 WindowsApps 版本資料夾換名，設定檔裡的舊路徑失效 → 找最新一版
+            cands = sorted(glob.glob(r"C:\Program Files\WindowsApps\OpenAI.Codex_*\app\resources\codex.exe"), key=os.path.getmtime)
+            if not cands:
+                return False, f"找不到 codex.exe（設定的 {exe} 已不存在）"
+            log(f"電腦Codex：設定的 codex.exe 不存在，改用 {cands[-1]}")
+            exe = cands[-1]
+        r = subprocess.run([exe, "queue", "--thread", cfg["thread"], "--message", message, "--resume"],
                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         ok = "Queued message" in (r.stdout or "")
         log(f"只問Codex：直接叫醒電腦Codex {'成功' if ok else '沒確認'}（rc={r.returncode}）")
+        return ok, ("" if ok else f"rc={r.returncode} {(r.stderr or r.stdout or '').strip()[:120]}")
     except Exception as e:
         log(f"只問Codex：直接叫醒電腦Codex 失敗 {type(e).__name__} {e}（監看備援仍會叫）")
+        return False, f"{type(e).__name__} {e}"[:160]
+
+
+# ---------- 12-01 使用者：Codex 的討論席位統一交給電腦Codex（不再啟動綠色群聊分身） ----------
+# 群聊名單有 Codex、@Codex、只問 Codex（網頁＋Telegram）、AI 點名、重開補答、分身，全部改成派單給電腦Codex。
+# 回退：團隊參數「群聊Codex改電腦Codex」改 0（每次現讀，不用重啟），就回到原本的綠色 Codex。
+CODEX_RELAY_LOG = os.path.join(HERE, "logs", "電腦Codex派單.json")   # {派單號: {房, 原訊息, 狀態, 時間…}}
+_relay_lock = threading.Lock()
+_RELAY_TAG = re.compile(r"〔派單\s*([\w\-]+:\d+(?::\d+)?)〕\s*")
+
+
+def codex_relay_on():
+    return bool(_team_param("群聊Codex改電腦Codex", 1))
+
+
+def _relay_load():
+    try:
+        return json.load(open(CODEX_RELAY_LOG, encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _relay_save(d):
+    if len(d) > 400:   # 只留最近 400 筆
+        d = dict(list(d.items())[-400:])
+    tmp = CODEX_RELAY_LOG + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, CODEX_RELAY_LOG)
+
+
+def relay_mark_reply(room, text):
+    """電腦Codex 在房間發言：對上派單（有〔派單 X〕用 X，沒有就用這房最早一筆已派）→ 已回覆。
+    回 (乾淨文字, 是否重複)。同一派單第二次回覆＝重複，不貼。"""
+    m = _RELAY_TAG.search(text or "")
+    with _relay_lock:
+        d = _relay_load()
+        if m:
+            key = m.group(1)
+            text = _RELAY_TAG.sub("", text, count=1).strip()
+            ent = d.get(key)
+            if ent and ent.get("狀態") == "已回覆":
+                return text, True
+        else:
+            key = next((k for k, v in d.items() if v.get("房id") == room.id and v.get("狀態") in ("已派", "喚醒失敗")), None)
+            ent = d.get(key) if key else None
+        if ent is not None:
+            ent["狀態"], ent["回覆時間"] = "已回覆", time.strftime("%m-%d %H:%M:%S")
+            _relay_save(d)
+    return text, False
 
 
 def usage_pressure(who):
@@ -2893,7 +3009,55 @@ def already_running():
         return False
 
 
+def _stack_dumper(path, every=20):
+    """11-30 23:2x Claude：中樞一晚卡死三次、原因不明 → 每 20 秒把所有執行緒的堆疊覆寫到 logs/hub_stacks.txt，卡住時看最後一份。"""
+    import traceback
+    try:   # 12-01 02:51：重開時新檔蓋掉卡死那次的最後一份 → 先留一份 .prev
+        if os.path.exists(path):
+            os.replace(path, path + ".prev")
+    except OSError:
+        pass
+
+    def run():
+        while True:
+            try:
+                names = {t.ident: t.name for t in threading.enumerate()}
+                out = [time.strftime("%m-%d %H:%M:%S")]
+                for tid, fr in sys._current_frames().items():
+                    out.append(f"--- {names.get(tid, tid)}")
+                    out.extend(traceback.format_stack(fr)[-14:])   # 12-01：6 層看不出是誰呼叫的，加深
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write("\n".join(out))
+            except Exception:
+                pass
+            time.sleep(every)
+    threading.Thread(target=run, daemon=True, name="stack-dumper").start()
+
+
+def _raise_priority():
+    """11-30 23:26 Claude：量測程序多時中樞執行緒排不到 CPU（Ready 5 條）→ 卡死被看門狗重開；中樞自己升 AboveNormal。"""
+    try:
+        import ctypes
+        from ctypes import wintypes as w
+        k = ctypes.windll.kernel32
+        # 12-01 修：沒宣告型別時 GetCurrentProcess 的 -1 會被截成 32 位元、變成無效 handle，11-30 版其實從沒升成功
+        k.GetCurrentProcess.restype = w.HANDLE
+        k.SetPriorityClass.argtypes = [w.HANDLE, w.DWORD]
+        k.SetProcessInformation.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD]
+        k.SetPriorityClass(k.GetCurrentProcess(), 0x00008000)   # ABOVE_NORMAL_PRIORITY_CLASS
+        # 12-01 02:5x：工作排程器以 BelowNormal 起動 → Win11 可能把它丟進效率模式（EcoQoS）節流，
+        # 卡死時 Ready 9 條、系統 CPU 才 17%。關掉本程序的執行速度節流。
+        class _PT(ctypes.Structure):
+            _fields_ = [("Version", ctypes.c_ulong), ("ControlMask", ctypes.c_ulong), ("StateMask", ctypes.c_ulong)]
+        st = _PT(1, 1, 0)   # PROCESS_POWER_THROTTLING_CURRENT_VERSION, EXECUTION_SPEED, 不節流
+        k.SetProcessInformation(k.GetCurrentProcess(), 4, ctypes.byref(st), ctypes.sizeof(st))   # ProcessPowerThrottling
+    except Exception:
+        pass
+
+
 if __name__ == "__main__":
+    _raise_priority()
+    _stack_dumper(os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs", "hub_stacks.txt"))
     if sys.stdout and sys.stdout.isatty():  # 由看門狗無視窗執行時不要叫 cmd，免得跳出黑視窗
         os.system("title 三方討論中樞（關閉此視窗即停止）")
     if already_running():
@@ -3206,11 +3370,41 @@ if __name__ == "__main__":
                 except Exception as e:
                     log(f"異常偵測失敗：{type(e).__name__} {e}")
                 if now - last_commit > 3600:
-                    git("add", "-A")
-                    r = git("commit", "-q", "-m", "中樞每小時自動快照")
+                    # 12-01 使用者「好」：快照把子代理還在驗的半成品（7d44055c：轉換層／量綱鏈…）一起提交、沒過提交前檢查，
+                    # 也會掃走別人已 add 還沒 commit 的檔。改成：①有人暫存中（正在提交）這輪先跳過；
+                    # ②2 小時內改過的 .py 視為「有人正在改」不快照（它的主人會走 提交前檢查 提交）；③只提交挑出來的檔（--only）。
                     last_commit = now
-                    if r.returncode == 0:
-                        log("共用區自動快照已 commit")
+                    _s = lambda r: (r.stdout or b"").decode("utf-8", "replace")
+                    if _s(git("diff", "--cached", "--name-only")).strip():
+                        log("共用區自動快照：有人暫存中（正在提交），這輪跳過")
+                    else:
+                        st = _s(git("status", "--porcelain", "-z", "-uall")).split("\0")
+                        pick, held, i = [], [], 0
+                        while i < len(st):
+                            ent = st[i]
+                            i += 1
+                            if len(ent) < 4:
+                                continue
+                            code, p = ent[:2], ent[3:]
+                            if code[0] in "RC":   # -z 的改名：下一段是舊名，略過
+                                i += 1
+                            full = os.path.join(root, p)
+                            if p.endswith(".py") and os.path.exists(full) and now - os.path.getmtime(full) < 7200:
+                                held.append(p)
+                            else:
+                                pick.append(p)
+                        if pick:
+                            spec = os.path.join(HERE, "logs", "快照路徑.txt")   # 檔多時命令列會超長 → 走 pathspec 檔
+                            with open(spec, "wb") as _f:
+                                _f.write(b"\0".join(x.encode("utf-8") for x in pick))
+                            git("add", "-A", f"--pathspec-from-file={spec}", "--pathspec-file-nul")
+                            r = git("commit", "-q", "-m", f"中樞每小時自動快照（略過 {len(held)} 個 2 小時內改過的 .py）",
+                                    "--only", f"--pathspec-from-file={spec}", "--pathspec-file-nul")
+                            if r.returncode == 0:
+                                log(f"共用區自動快照已 commit（{len(pick)} 檔；略過正在改的 .py {len(held)} 個）")
+                            else:
+                                git("reset", "-q", f"--pathspec-from-file={spec}", "--pathspec-file-nul")   # 沒提交成功就別留在暫存區
+                                log(f"共用區自動快照失敗：{(r.stderr or r.stdout or b'').decode('utf-8', 'replace')[:200]}")
             except Exception as e:
                 log(f"共用區保護失敗：{type(e).__name__} {e}")
             time.sleep(600)
@@ -3509,6 +3703,13 @@ if __name__ == "__main__":
         hub.health = rt.self_check()
         for k, (ok, msg) in hub.health.items():
             log(f"自我檢查 {k}：{'正常' if ok else '有問題 → ' + msg}")
+        # 12-01 02:4x Claude：開機時剛好搶不到 CPU 會逾時，警示就一直掛著（11-30 23:27）→ 有問題就每 10 分鐘重檢，好了自動清掉
+        for _ in range(12):
+            if all(ok for ok, _m in hub.health.values()):
+                break
+            time.sleep(600)
+            hub.health = rt.self_check()
+            log("自我檢查重試：" + "、".join(f"{k}{'正常' if ok else '有問題'}" for k, (ok, _m) in hub.health.items()))
     threading.Thread(target=run_check, daemon=True).start()
     # 中樞在等終端機 Claude 時當掉或重開：Claude 已經寫好的回覆還在 outbox，補貼回原房間（11-17 22:25 遺失事件）
     for jf in glob.glob(os.path.join(HERE, "terminal", "inbox", "*.json")):
@@ -3537,7 +3738,7 @@ if __name__ == "__main__":
                   [r.codex] if text.startswith("（只問 Codex）") else
                   [] if text.startswith(("（只問 Gemini）", "（只問 輝達）", "（只問 Dot）", "（請 ")) else
                   [a for a in r.order_all() if a in (r.claude, r.codex)])  # 重開補答照房間規則（互相討論群只叫 Claude、Codex 吃緊不叫）
-        answered = {m["who"] for m in t[last_user + 1:] if m["who"] in ("Claude", "Codex")}
+        answered = {("Codex" if m["who"] == "電腦Codex" else m["who"]) for m in t[last_user + 1:] if m["who"] in ("Claude", "Codex", "電腦Codex")}
         todo = [a for a in wanted if a.name not in answered]
         if todo:
             log(f"[{r.name}] 有訊息還沒回答到，請 {'、'.join(a.name for a in todo)} 補答。")
