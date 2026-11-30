@@ -222,9 +222,14 @@ def heartbeat(pid):
     with open(HB_RUNNER, "w", encoding="utf-8") as f:
         f.write(str(me))
     try:
-        gap = time.time() - os.path.getmtime(HEARTBEAT)
+        last = os.path.getmtime(HEARTBEAT)
+        gap = time.time() - last
         if gap > 120:
-            _hb_log(f"心跳程序重開，前一段斷了 {gap / 60:.0f} 分")
+            # 空檔裡有開機＝電腦重開（12-01 03:14 使用者重開機，斷 5 分被體檢當成心跳故障）；流程體檢會分開數
+            import ctypes
+            ctypes.windll.kernel32.GetTickCount64.restype = ctypes.c_ulonglong
+            boot = time.time() - ctypes.windll.kernel32.GetTickCount64() / 1000
+            _hb_log(f"心跳程序重開，前一段斷了 {gap / 60:.0f} 分" + ("（含重開機）" if boot > last else ""))
     except OSError:
         pass
     pid = None if str(pid).lower() == "auto" else int(pid)

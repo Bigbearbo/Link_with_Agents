@@ -56,15 +56,19 @@ def metrics(day):
         m["叫醒失敗"] = 0
     # 終端機心跳斷超過 2 分（流程優化員 11-28：07:41 --continue 重開後心跳綁舊 pid，斷 14 分沒人發現）
     try:
-        n = 0
+        n = reboot = 0
         for l in open(os.path.join(HERE, "logs", "終端機心跳.log"), encoding="utf-8"):
             if not l.startswith(md):
                 continue
             g = re.search(r"斷了 (\d+) (秒|分)", l)
             if g and int(g.group(1)) * (60 if g.group(2) == "分" else 1) > 120:
-                n += 1
+                if "重開機" in l:   # 電腦重開造成的空檔另計，不算心跳故障（流程優化員 12-01）
+                    reboot += 1
+                else:
+                    n += 1
     except OSError:
-        n = 0
+        n = reboot = 0
+    m["終端機心跳斷（電腦重開）"] = reboot
     try:
         stale = time.time() - os.path.getmtime(os.path.join(HERE, "terminal", "heartbeat.txt"))
     except OSError:
