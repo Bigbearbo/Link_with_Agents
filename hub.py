@@ -497,13 +497,19 @@ class Room:
                 return
         picked = []  # 開頭連續點名＝串接：「@Gemini @輝達 …」依序回答，後面的看得到前面的回答；@all／@大家＝四位
         if target == "both":  # 也接受開頭寫「（只問 Gemini）」
+            # 工單 #323（使用者 11-25 06:10）：CLD=Claude、GEM=Gemini、CO=Codex；「@CLD,GEM」「@CLD GEM」「@CLD+GEM」一次叫兩位。
+            # 第一個要有 @（或「（只問」）；接在後面的可以不帶 @，但後面一定要接分隔符或結尾（免得 co-author 被當成 CO）。
+            _名 = r"(claude|codex|gemini|nvidia|輝達|deepseek|all|大家|全部|cld|gem|co)"
+            _別名 = {"輝達": "nvidia", "大家": "all", "全部": "all", "cld": "claude", "gem": "gemini", "co": "codex"}
             while True:
-                m = re.match(r"\s*(?:@|（只問\s*)(claude|codex|gemini|nvidia|輝達|deepseek|all|大家|全部)(?![A-Za-z])[）)]?[\s,，、]*",
-                             text, re.I)
+                m = re.match(r"\s*(?:@|（只問\s*)" + _名 + r"(?![A-Za-z])[）)]?[\s,，、+]*", text, re.I)
+                if not m and picked:
+                    m = (re.match(r"@" + _名 + r"(?![A-Za-z])[\s,，、+]*", text, re.I) or   # 不帶 @ 的接續名不收 all／大家（「@Claude all good」不該叫全部）
+                         re.match(r"(claude|codex|gemini|nvidia|輝達|deepseek|cld|gem|co)(?=[\s,，、+]|$)[\s,，、+]*", text, re.I))
                 if not m:
                     break
                 k = m.group(1).lower()
-                k = "nvidia" if k == "輝達" else "all" if k in ("大家", "全部") else k
+                k = _別名.get(k, k)
                 picked += ["claude", "codex", "gemini", "nvidia"] if k == "all" else [k]
                 text = text[m.end():]
             picked = list(dict.fromkeys(picked))  # 去重，保留順序
