@@ -3389,7 +3389,7 @@ if __name__ == "__main__":
                             if code[0] in "RC":   # -z 的改名：下一段是舊名，略過
                                 i += 1
                             full = os.path.join(root, p)
-                            if p.endswith(".py") and os.path.exists(full) and now - os.path.getmtime(full) < 7200:
+                            if (p.endswith(".py") or os.path.basename(p).startswith("result_")) and os.path.exists(full) and now - os.path.getmtime(full) < 7200:   # result_*.json：量測誤蓋的結果檔也別被快照收進去
                                 held.append(p)
                             else:
                                 pick.append(p)
