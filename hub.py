@@ -1278,6 +1278,12 @@ class Hub:
                                 "@輝達 請判斷該交給誰，在本房行首 @ 那位並附一句理由；" + sw.FIX_HINT + "\n\n" + body)
                         to = "nvidia"
                     log(f"inbox：{sender} → {to}")
+                    if sender in ("Codex", "電腦Codex") and codex_relay_on():   # 12-01：電腦Codex 走共用區 inbox 回派單 → 對上派單、同一派單只貼一次
+                        body, dup = relay_mark_reply(room, body)
+                        if dup:
+                            log(f"[{room.name}] 電腦Codex 同一派單第二次回覆（共用區），略過")
+                            sw.archive(path)
+                            continue
                     room.add(sender, body, "共用區")
                     sw.archive(path)
                     if to != "none":
