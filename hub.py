@@ -3395,7 +3395,9 @@ if __name__ == "__main__":
                             if code[0] in "RC":   # -z 的改名：下一段是舊名，略過
                                 i += 1
                             full = os.path.join(root, p)
-                            if (p.endswith(".py") or os.path.basename(p).startswith("result_")) and os.path.exists(full) and now - os.path.getmtime(full) < 7200:   # result_*.json：量測誤蓋的結果檔也別被快照收進去
+                            _age = now - os.path.getmtime(full) if os.path.exists(full) else 1e9
+                            # 12-01 08:4x：D 線 方向句型表.json 剛建好就被快照收走 → 任何檔 30 分內改過都先不收（主人會走 提交前檢查）
+                            if ((p.endswith(".py") or os.path.basename(p).startswith("result_")) and _age < 7200) or _age < 1800:   # result_*.json：量測誤蓋的結果檔也別被快照收進去
                                 held.append(p)
                             else:
                                 pick.append(p)
