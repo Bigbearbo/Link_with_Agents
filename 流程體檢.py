@@ -24,7 +24,8 @@ def metrics(day):
     logs = day_logs(day)
     allt = "\n".join(logs.values())
     m = {}
-    m["備援 Claude 接手"] = allt.count("改由備援 Claude 回答")
+    # 12-05：舊字串「改由備援 Claude 回答」在 #371 靜音後不再出現，12-03～05 實際 56/65/23 則卻天天記 0 → 改數備援發言標頭
+    m["備援 Claude 接手"] = len(re.findall(r"^## Claude（備援）", allt, re.M))
     m["輝達套句被拿掉"] = allt.count("拿掉一句沒附檔名")
     m["小 AI 發言"] = len(re.findall(r"^## 小AI·", allt, re.M))
     m["使用者發言"] = len(re.findall(r"^## 使用者", allt, re.M))

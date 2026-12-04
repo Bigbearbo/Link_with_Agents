@@ -277,7 +277,9 @@ class Room:
                 text = (s.strip() or "收到。") + f"\n（中樞：拿掉一句沒附檔名的「繼續做」套句；輝達目標檔目前是「{_st}」）"
         if src == "備援" and text and not text.startswith("〔備援"):
             # 備援身分（使用者 11-22 20:3x：「小號說話時讓他顯示一下身份，他有些事情不能做，難怪有時候叫了都沒下文」）
-            text = "〔備援 Claude｜終端機那位不在：我不能改檔、跑程式、派工；要動手的事已記到待接清單，終端機 Claude 回來會接〕\n" + text
+            text = ("〔備援 Claude｜終端機那位在忙沒及時回（心跳正常）：我不能改檔、跑程式、派工；要動手的事已記到待接清單，它會接〕\n"
+                    if getattr(self, "_term_busy", False) else
+                    "〔備援 Claude｜終端機那位不在：我不能改檔、跑程式、派工；要動手的事已記到待接清單，終端機 Claude 回來會接〕\n") + text
             try:
                 with open(os.path.join(HERE, "logs", "備援待接.md"), "a", encoding="utf-8") as _f:
                     _f.write(f"- [ ] {time.strftime('%m-%d %H:%M')} {self.name}：{(raw_text or '')[:300].replace(chr(10), ' ')}\n")
@@ -885,18 +887,32 @@ class Room:
         reply = self.ask_terminal(agent, snapshot)
         if reply is not None:
             agent.started = None
+            # 待討論 #371（使用者 12-02 21:14 同意 B）：備援連續接手只公告一次；終端機回來時公告恢復一次
+            if agent is self.claude and getattr(self.hub, "備援中", False):
+                self.hub.備援中 = False
+                self.notice("終端機的 Claude 回來了，之後恢復由它回覆。")
             self.add(agent.name, reply, "回覆")
             log(f"[{self.name}] 終端機 Claude 已回覆")
             self.auto_next(agent, reply)
             return
         if self.stop_flag:
             return
-        if agent is self.claude and tb.terminal_alive():
-            self.notice("終端機的 Claude 沒有及時回覆，這輪改由備援 Claude 回答。")
+        _alive = agent is self.claude and tb.terminal_alive()
+        self._term_busy = _alive   # 12-05 流程優化員：心跳正常＝只是忙，備援不可說「不在／從某時起不在」（04:46 回 Gemini 叫它別等、05:27 叫 GPT 停出批，實際終端機整夜在派工）
+        if _alive:
+            if not getattr(self.hub, "備援中", False):   # #371：連續逾時只公告第一次，重複的靜音
+                self.hub.備援中 = True
+                self.notice("終端機的 Claude 沒有及時回覆（多半是額度用完或忙），先由備援 Claude 接手；"
+                            "之後連續接手不再逐輪通知，終端機回來時會公告。")
+            else:
+                log(f"[{self.name}] 備援接手（靜音，#371）")
         agent.write = bool(self.hub.state.get("write_mode"))
         prompt = agent.build_prompt(snapshot)
         if agent is self.claude:   # 備援身分：先講清楚自己不能動手，別答應做做不到的事
-            prompt = ("（你是**備援 Claude**：終端機那位 Claude Code 暫時不在。你不能改檔、跑程式、派工或開單；"
+            _why = ("終端機那位 Claude Code 心跳正常、只是在忙沒及時回這輪（不是離線）。不要說它「不在／從某時起不在」，"
+                    "不要叫別人停工、改做別的或別等它；它名下的待辦照常會做，只說「已轉給終端機 Claude」"
+                    if _alive else "終端機那位 Claude Code 暫時不在。")
+            prompt = (f"（你是**備援 Claude**：{_why}你不能改檔、跑程式、派工或開單；"
                       "需要動手的事請寫「留給終端機 Claude：…」，不要說「我來做／我去改」。）\n" + prompt)
         if agent.session is None and self.id != MAIN:
             prompt = f"（這是「{self.name}」討論房，和其他房間的討論互相獨立。）\n" + prompt
