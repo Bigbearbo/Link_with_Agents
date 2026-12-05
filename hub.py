@@ -715,7 +715,11 @@ class Room:
                 else:
                     reply = side.run(head + body + f"\n\n現在輪到你（{agent.name}）發言。")
                     reply = (side.said[-1] if side.said else reply or "").strip()
-                if reply:
+                if terminal and reply == tb.HANDLED:   # 流程優化員 12-06：終端機標 .done＝已處理，不必等主線重跑
+                    with self.hub.lock:
+                        self.term_seen = max(self.term_seen, len(snapshot))
+                    log(f"[{self.name}] {agent.name} 分身：終端機已處理（自己另貼或不補充）")
+                elif reply:
                     self.reply_to = getattr(self, "reply_to", {})
                     self.reply_to[agent.name] = side_ri   # 分身回的是它開工時最新那則使用者訊息
                     if terminal:   # 流程優化員 11-21：終端機分身回過的訊息，主線下一輪不要再當「新訊息」重送（01:49 那則被送 4 次）
@@ -885,6 +889,12 @@ class Room:
             self.reply_to = getattr(self, "reply_to", {})
             self.reply_to[agent.name] = max((i for i, m in enumerate(snapshot) if m.get("who") == "使用者"), default=None)
         reply = self.ask_terminal(agent, snapshot)
+        if reply == tb.HANDLED:   # 流程優化員 12-06：終端機標了 .done（自己另貼或不補充）→ 不代貼、不交備援
+            agent.started = None
+            if agent is self.claude and getattr(self.hub, "備援中", False):
+                self.hub.備援中 = False
+            log(f"[{self.name}] 終端機 Claude 已處理（自己另貼或不補充）")
+            return
         if reply is not None:
             agent.started = None
             # 待討論 #371（使用者 12-02 21:14 同意 B）：備援連續接手只公告一次；終端機回來時公告恢復一次

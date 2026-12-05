@@ -40,12 +40,14 @@ REPLY_TIMEOUT = _P("終端機回覆逾時分", 20) * 60   # 等終端機回覆�
 # 11-20 04:42–05:45 終端機程序在但沒人接，連續三輪各空等 20 分鐘（流程優化員 11-20）。
 RETRY_TIMEOUT = _P("終端機重試逾時分", 3) * 60
 _stalled = set()   # 逾時沒回的請求 id；終端機回了任何一則（含遲到的）就清掉
+HANDLED = ""       # ask_terminal 回這個＝終端機已處理但不要中樞代貼（它自己貼了或不補充）
 
 
 def _timeout_now():
     if not _stalled:
         return REPLY_TIMEOUT
-    if any(os.path.exists(os.path.join(OUTBOX, r + ".txt")) for r in _stalled):  # 遲到的回覆：終端機回來了
+    if any(os.path.exists(os.path.join(OUTBOX, r + ".txt")) or os.path.exists(os.path.join(OUTBOX, r + ".txt.done"))
+           for r in _stalled):  # 遲到的回覆（含直接標 .done）：終端機回來了
         _stalled.clear()
         return REPLY_TIMEOUT
     return RETRY_TIMEOUT
@@ -108,6 +110,12 @@ def ask_terminal(room_name, body, should_stop, on_wait=None):
         while time.time() - t0 < limit:
             if should_stop():
                 return None
+            if os.path.exists(out + ".done") and not os.path.exists(out):
+                # 流程優化員 12-06：終端機直接寫 0 位元組 <id>.txt.done＝「已經用 claude_says 另貼／不補充」。
+                # 以前只認 <id>.txt，這種一律等滿 3 分交備援：12-06 00:00–07:21 互相討論群 22 則備援全是這樣
+                # （例：002138 終端機 00:22:15 已標完成，中樞仍 00:24:38 交備援）。回 HANDLED，呼叫端不貼、不交備援。
+                _stalled.clear()
+                return HANDLED
             if os.path.exists(out):
                 time.sleep(0.3)  # 讓寫入完成
                 with open(out, encoding="utf-8") as f:
