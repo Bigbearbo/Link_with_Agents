@@ -940,6 +940,12 @@ class Room:
         def on_say(text):
             if not (text or "").strip():   # 11-24：Codex 偶爾送出只有空白的一段，群組出現空白訊息 → 不貼
                 return
+            if text.lstrip().startswith("API Error:"):
+                # 流程優化員 12-08：斷網時 CLI 把「API Error: Can't reach the API server…(ENOTFOUND)」當成第一句吐出，
+                # 被當備援回覆貼出（互相討論群 02:56、03:03），還寫進備援待接清單、灌高體檢的備援次數。
+                # 失敗本來就會由例外路徑發「這輪中途失敗」系統通知 → 這句不貼。
+                agent.step("錯誤：" + text[:120])
+                return
             if live["text"] is None:
                 live["text"] = text
                 if time.time() - t0 >= ACK_DELAY:
@@ -998,7 +1004,9 @@ class Room:
         if live["idx"] is None:
             # 很快就做完（或沒有中途說話）：只貼一則，就是最後的結論
             final = (live["last"] or live["text"] or reply or "").strip()
-            if final:
+            if final.startswith("API Error:"):   # 流程優化員 12-08：沒拋例外但整段只是 CLI 的連線錯誤 → 改系統通知，不當回覆貼
+                self.notice(f"{agent.name} 這輪失敗：{final[:300]}")
+            elif final:
                 self.add(agent.name, final, src)
         else:
             tg_progress(f"✅ 已完成（{int(time.time() - t0) // 60}:{int(time.time() - t0) % 60:02d}）")
