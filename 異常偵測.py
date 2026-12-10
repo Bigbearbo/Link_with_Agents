@@ -50,7 +50,8 @@ def _usage_stale():
     for f in glob.glob(r"H:\Agent共用\*-用量.json"):
         who = os.path.basename(f).replace("-用量.json", "")
         age = (time.time() - os.path.getmtime(f)) / 3600
-        if age > 2:
+        # 12-10 Claude：Kaggle-用量.json 只在「Kaggle兩臂.py 取」時累加（用了才寫），閒著不寫不代表壞 → 放寬到 24 小時，免得每 2 小時誤報
+        if age > {"Kaggle": 24}.get(who, 2):
             found.append((f"用量過期:{who}", OWNER.get(who, "Claude"),
                           f"{who} 的用量檔 {age:.0f} 小時沒更新（{f}）；用量摘要與派工建議會偏舊。"))
     return found
@@ -133,8 +134,13 @@ def _stalled_tickets():
     except (OSError, ValueError):
         return []
     out, now = [], time.time()
+    開著 = {t.get("id") for t in todos if t.get("狀態") not in ("完成", "取消", "結")}
     for t in todos:
         if t.get("狀態") not in ("進行中", "等"):
+            continue
+        # 12-09 Claude：設了「等到:#N」且 #N 還開著＝明確在等前置單，不算停滯（提醒.py 會在 #N 完成時叫一次）
+        _dep = re.search(r"#(\d+)", str(t.get("等到") or ""))
+        if _dep and int(_dep.group(1)) in 開著:
             continue
         rec = t.get("紀錄") or []
         last = str(rec[-1])[:11] if rec else str(t.get("建立", ""))[:11]
@@ -265,10 +271,61 @@ def _duplicate_procs():
     return res
 
 
+def _intent_drift():
+    """12-08 03:58 使用者：「你這是連兩個錯誤造成系統還能繼續運行，但已經跟你想的完全不同了」。
+    設計意圖：全量只由實驗小助手統一跑、線長登記待批。兩個錯誤連在一起：
+    (1) 守候 15 小時都在說「沒有新登記，不開」(2) 派工 prompt 叫各線自己跑全量 → 系統照常運作，但已經偏離設計。
+    這裡把「意圖」寫成可以檢查的條件，偏離時就報（只通報）：
+      意圖偏離:小助手空轉 — 守候最後連續 N 小時都是「不開」，期間語法模組 .py 卻有 ≥10 個提交
+      意圖偏離:各線自跑全量 — 同時 ≥3 個「*_量.py … --尺 外池|train」程序在跑（不含小助手自己）"""
+    import subprocess
+    out = []
+    log = r"H:\Agent共用\專案\手搓算術\語法模組\分層\實驗小助手_守候.log"
+    hrs = _P("小助手空轉報警小時", 3)
+    try:
+        tail = open(log, encoding="utf-8", errors="replace").read().splitlines()[-int(hrs * 6 + 2):]
+        if tail and all("不開" in l for l in tail[-int(hrs * 6):]):
+            n = subprocess.run(["git", "-C", r"H:\Agent共用", "log", f"--since={int(hrs)} hours ago", "--oneline",
+                                "--", "專案/手搓算術/語法模組/*.py"], capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=30, creationflags=0x08000000).stdout.count("\n")
+            if n >= 10:
+                out.append(("意圖偏離:小助手空轉", "Claude",
+                            f"實驗小助手守候最近 {hrs} 小時都寫「不開」，期間語法模組 .py 卻有 {n} 個提交｜"
+                            "建議：查守候為什麼看不到提交（鏈()／鎖版／cwd），並查各線是不是改成自己跑全量"))
+    except Exception:
+        pass
+    try:   # 12-08 04:01 使用者「個人自寫日誌，祕書定期巡邏，三重保障」：主 agent 日誌超過 N 分沒寫就報
+        import json as _j, time as _t
+        lp = r"H:\Agent共用\專案\團隊系統\工作日誌.jsonl"
+        mine = [_j.loads(l) for l in open(lp, encoding="utf-8") if '"Claude主agent"' in l]
+        lim = _P("主agent日誌過期分", 90)
+        last = max((r.get("t", 0) for r in mine), default=0)
+        if (_t.time() - last) / 60 > lim:
+            out.append(("意圖偏離:主agent日誌過期", "Claude",
+                        f"主 agent 工作日誌超過 {lim} 分沒寫（最後 {_t.strftime('%m-%d %H:%M', _t.localtime(last)) if last else '從沒寫'}）｜"
+                        "建議：工作日誌.py 記 Claude主agent \"意圖／派工／假設\" --類 意圖"))
+    except Exception:
+        pass
+    try:
+        ps = subprocess.run(["powershell", "-NoProfile", "-Command",
+                             "Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | ForEach-Object { $_.CommandLine }"],
+                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+                            creationflags=0x08000000).stdout.splitlines()
+        full = [c for c in ps if re.search(r"_量\.py.*--尺\s+\S*(外池|train)", c or "") and "實驗小助手" not in c]
+        if len(full) >= _P("自跑全量報警數", 3):
+            out.append(("意圖偏離:各線自跑全量", "Claude",
+                        f"同時有 {len(full)} 個線長自己的全量量測在跑（例：…{full[0][-70:]}）｜"
+                        "建議：章程規定全量交給實驗小助手；叫各線改登記待批、只跑 --只題"))
+    except Exception:
+        pass
+    return out
+
+
 def detect():
     lines = _recent_log_lines()
     return (_usage_stale() + usage_activity.detect() + _call_failures(lines) + _permission_stuck(lines) + _summary_fail(lines)
-            + _resident_missing() + _stalled_tickets() + _long_working() + _duplicate_procs() + _codex_quota_stop())
+            + _resident_missing() + _stalled_tickets() + _long_working() + _duplicate_procs() + _codex_quota_stop()
+            + _intent_drift())
 
 
 def check():
