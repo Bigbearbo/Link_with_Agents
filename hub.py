@@ -282,7 +282,11 @@ class Room:
                     "〔備援 Claude｜終端機那位不在：我不能改檔、跑程式、派工；要動手的事已記到待接清單，終端機 Claude 回來會接〕\n") + text
             try:
                 with open(os.path.join(HERE, "logs", "備援待接.md"), "a", encoding="utf-8") as _f:
-                    _f.write(f"- [ ] {time.strftime('%m-%d %H:%M')} {self.name}：{(raw_text or '')[:300].replace(chr(10), ' ')}\n")
+                    # 流程優化員 12-11：只存前 300 字時，回覆末尾的「留給終端機 Claude：…」幾乎都被截掉；有這段就改存這段
+                    _rt = raw_text or ''
+                    _k = _rt.find('留給終端機 Claude')
+                    _keep = _rt[_k:_k + 800] if _k >= 0 else _rt[:300]
+                    _f.write(f"- [ ] {time.strftime('%m-%d %H:%M')} {self.name}：{_keep.replace(chr(10), ' ')}\n")
             except OSError:
                 pass
         entry = {"who": who, "text": text, "src": src, "time": time.strftime("%m-%d %H:%M")}
@@ -857,11 +861,13 @@ class Room:
         """Claude 的回合先交給終端機那個 Claude Code；不在線或逾時回傳 None（改用備援）。"""
         if agent is not self.claude or not tb.terminal_alive():
             return None
-        new = [m for m in snapshot[self.term_seen:] if m["who"] != "Claude"]
+        # 流程優化員 12-11：備援的回覆也是 who="Claude"，原本一起被濾掉 → 它寫的「留給終端機 Claude：…」終端機永遠看不到
+        # （主討論 04:27「字典可以變成各線的匯集點」：備援 04:30 留 3 件，終端機下一輪沒收到）。備援那則照樣帶上，標明是備援。
+        new = [m for m in snapshot[self.term_seen:] if m["who"] != "Claude" or m.get("src") == "備援"]
         if len(new) > rt.PROMPT_LIMIT:  # 太久沒輪到：只帶最近幾則，跟其他 AI 一樣
             skipped, new = len(new) - rt.PROMPT_LIMIT, new[-rt.PROMPT_LIMIT:]
             new.insert(0, {"who": "系統", "time": "", "text": f"（較早的 {skipped} 則省略；需要的話用 H:\\Claude用\\三方討論\\search.py 搜尋）"})
-        body = "\n\n".join(f"【{m['who']}｜{m.get('time', '')}】{m['text']}" for m in new) or "（沒有新發言，請針對目前討論補充或回應。）"
+        body = "\n\n".join(f"【{m['who']}{'（備援，留給你的事要接）' if m.get('src') == '備援' else ''}｜{m.get('time', '')}】{m['text']}" for m in new) or "（沒有新發言，請針對目前討論補充或回應。）"
         body = rt.lookback(snapshot, self.term_seen) + body   # 使用者 11-20 08:28：至少 10 則、也看前面的話
         perm = "可寫" if self.hub.state.get("write_mode") else "唯讀"
         where = "與 Telegram 群組" if self.targets() else "（這房間沒有連 Telegram）"
