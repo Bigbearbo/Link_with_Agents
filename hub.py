@@ -857,6 +857,55 @@ class Room:
             elif then:
                 then()
 
+    def schedule_quota_retry(self, err):
+        """流程優化員 12-16：Claude 週額度用完（12-15 18:14～12-16 05:00），主討論 18:11、18:12、01:47、02:10 問 Claude 的話
+        只得到「中途失敗」；05:00 重置後沒人重叫，到 06:33 使用者自己問「我之前說的方案你看了嗎」才補回。
+        → 錯誤訊息帶「resets 5am」這類重置時間時，排一個重置後 3 分鐘的補答：那時 Claude 還欠回覆就叫它一次（每房只排一個）。"""
+        m = re.search(r"limit.*?resets\s+(?:([A-Z][a-z]{2})\s+(\d{1,2}),?\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)", err or "", re.I | re.S)
+        if not m or getattr(self, "_quota_retry_at", None):
+            return
+        mon, day, hh, mm, ap = m.groups()
+        hh = int(hh) % 12 + (12 if ap.lower() == "pm" else 0)
+        now = time.localtime()
+        try:
+            if mon:
+                y = now.tm_year
+                ts = time.mktime(time.strptime(f"{y} {mon} {int(day)} {hh}:{int(mm or 0)}", "%Y %b %d %H:%M"))
+                if ts < time.time() - 86400:
+                    ts = time.mktime(time.strptime(f"{y + 1} {mon} {int(day)} {hh}:{int(mm or 0)}", "%Y %b %d %H:%M"))
+            else:
+                ts = time.mktime((now.tm_year, now.tm_mon, now.tm_mday, hh, int(mm or 0), 0, 0, 0, -1))
+                if ts <= time.time():
+                    ts += 86400
+        except ValueError:
+            return
+        wait = ts - time.time() + 180
+        if wait <= 0 or wait > 8 * 86400:
+            return
+        with self.hub.lock:
+            first = max((i for i, x in enumerate(self.transcript) if x.get("who") == "使用者"), default=len(self.transcript))
+        self._quota_retry_at = ts
+        log(f"[{self.name}] Claude 額度用完，{time.strftime('%m-%d %H:%M', time.localtime(ts))} 重置後 3 分鐘補答（從第 {first} 則起）")
+
+        def fire():
+            self._quota_retry_at = None
+            with self.hub.lock:
+                t = list(self.transcript)
+            owed = [i for i in range(first, len(t)) if t[i].get("who") == "使用者" and t[i].get("kind") not in ("note", "command")
+                    and not t[i]["text"].startswith(("（只問 Codex）", "（只問 Gemini）", "（只問 輝達）", "（只問 DeepSeek）", "（只問 Dot）"))
+                    and not (t[i]["text"].startswith("（請 ") and "Claude" not in t[i]["text"][:40])]
+            if not owed or any(x.get("who") == "Claude" and x.get("src") in ("回覆", "備援") for x in t[owed[-1] + 1:]):
+                log(f"[{self.name}] 額度重置補答：沒有欠回的訊息，不叫")
+                return
+            if self.claude.busy:
+                return
+            self.notice(f"Claude 額度已重置，請它補答額度用完期間沒回到的 {len(owed)} 則（最早 {t[owed[0]].get('time', '')}）。")
+            self.stop_flag = False
+            self.chain([self.claude])
+        tm = threading.Timer(wait, fire)
+        tm.daemon = True
+        tm.start()
+
     def ask_terminal(self, agent, snapshot):
         """Claude 的回合先交給終端機那個 Claude Code；不在線或逾時回傳 None（改用備援）。"""
         if agent is not self.claude or not tb.terminal_alive():
@@ -998,6 +1047,8 @@ class Room:
                 log(f"[{self.name}] {agent.name} 失敗：{e}")
                 extra = f"\n最後說到：{live['last'][:300]}" if live["last"] else ""
                 self.notice(f"{agent.name} 這輪中途失敗：{str(e)[:400]}{extra}")
+                if agent is self.claude:
+                    self.schedule_quota_retry(str(e))
             return
         finally:
             live["done"] = True

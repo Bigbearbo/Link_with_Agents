@@ -87,9 +87,17 @@ def ai_pick(m, day):
         prompt = ("下面是一個多 AI 協作聊天系統某一天的流程指標。請用繁體中文挑出最多 3 件最該修的問題，"
                   "每件一行：「問題｜依據哪個數字｜建議的最小修法」。數字是 0 的不要提；沒有明顯問題就回「今天沒有要修的」。\n"
                   + json.dumps(m, ensure_ascii=False))
-        return pool.ask("groq", prompt, max_tokens=1200, timeout=60).strip()
     except Exception as e:
         return f"（AI 挑選沒跑成：{type(e).__name__}）"
+    # 流程優化員 12-16：groq gpt-oss-120b 實際每日只有 100 次（429 RPD Limit 100），別的程式每 15 分鐘用一次，
+    # 07:00 體檢搶不到 → HTTPError。改成依序換服務，失敗時寫出 HTTP 代碼。
+    errs = []
+    for name in ("groq", "google", "cohere"):
+        try:
+            return pool.ask(name, prompt, max_tokens=1200, timeout=60).strip()
+        except Exception as e:
+            errs.append(f"{name} {type(e).__name__}{' ' + str(getattr(e, 'code', '')) if getattr(e, 'code', None) else ''}")
+    return f"（AI 挑選沒跑成：{'；'.join(errs)}）"
 
 
 def run(day=None):
