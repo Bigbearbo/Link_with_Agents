@@ -2,7 +2,7 @@
 使用者 11-19 21:47：「我覺得我需要一個 check 指令，自動核對用量顯示能不能對上，錯了自動找負責人傳報錯，就叫 check 好了，大小寫全通，打在開頭。」
 
 每家核對兩件事：①顯示的數字＝來源檔的數字 ②來源檔夠新（不是停在很久以前）。另外各家有自己的對帳：
-  輝達：OpenCode 紀錄重算 vs 顯示；DeepSeek：OpenRouter 金鑰今天用量 vs 本機帳本（ds.audit）。
+  輝達：OpenRouter 每日免費請求用量 vs 顯示；DeepSeek：OpenRouter 金鑰今天用量 vs 本機帳本（ds.audit）。
   python 用量核對.py      在終端機跑一次（不發群組）
 """
 import json, os, re, time
@@ -41,16 +41,21 @@ def check(summary):
             out.append(("bad", name, "顯示和檔案對不上：" + "；".join(diff), "Claude"))
         else:
             out.append(("ok", name, f"對得上（{age:.0f} 分鐘前更新）", OWNER[name]))
-    try:   # 輝達：用 OpenCode 紀錄重算一次，跟顯示比
-        import window_agent as wa
-        used = wa.nvidia_total_today()[0]
-        cnt = next((w.get("count") for w in shown.get("輝達", {}).get("windows", [])), "")
-        if cnt and cnt.split("/")[0] != str(used):
-            out.append(("bad", "輝達", f"顯示 {cnt}，重算 {used}", "Claude"))
-        else:
-            out.append(("ok", "輝達", f"對得上（今天 {used} 次；以 OpenCode 紀錄為準，網站數字請你偶爾手動看一眼）", "Claude"))
-    except Exception as e:
-        out.append(("bad", "輝達", f"重算失敗（{type(e).__name__}）", "Claude"))
+    from openrouter_usage import account_daily_quota
+
+    quota = account_daily_quota()
+    card = shown.get("輝達", {})
+    count = next((w.get("count") for w in card.get("windows", [])), None)
+    if quota is None:
+        out.append(("warn", "輝達", "OpenRouter 暫無今日用量資料", OWNER["輝達"]))
+    elif card.get("source") != "openrouter_account" or not count:
+        out.append(("bad", "輝達", "網頁未顯示 OpenRouter 帳號次數", OWNER["輝達"]))
+    elif card.get("checked_at") != quota.checked.isoformat():
+        out.append(("warn", "輝達", "核對期間已刷新 OpenRouter 數字，請用最新顯示", OWNER["輝達"]))
+    elif count != f"{quota.used:,}/{quota.limit:,}":
+        out.append(("bad", "輝達", f"顯示 {count}，API 回報 {quota.used:,}/{quota.limit:,}", OWNER["輝達"]))
+    else:
+        out.append(("ok", "輝達", f"OpenRouter 帳號已用 {quota.used:,}/{quota.limit:,} 次，剩 {quota.remaining:,} 次", OWNER["輝達"]))
     try:   # 免費池（Codex 01:37 補漏）：顯示的今天次數 vs 帳本重數；沒有服務端資料的標「未驗證」，不推論付費
         import sys
         sys.path.insert(0, os.path.join(SHARED, "ai-call"))

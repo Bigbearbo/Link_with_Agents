@@ -94,6 +94,8 @@ def write_md(r, mem, busy, gb, cpu, hl):
          f"- 資料時間：{r.get('time', '—')}" + (f"（{age:.0f} 分鐘前）" if age is not None else ""),
          f"- **重實驗現在能開嗎：{'可以（仍要審查，走 重實驗.py）' if ok else '先不要'}**", "",
          f"門檻：可用記憶體 < {MEM_TIGHT:g} GB 吃緊、< {MEM_DANGER:g} GB 危險；CPU ≥ 85% 忙；顯示卡 ≥ {GPU_HOT}°C 過熱；硬碟不是 Healthy 就警告。想被叫醒：在自己的 H:/Agent共用/訂閱/<名字>.json 喚醒關鍵字加「資源推播」。"]
+    from resource_process_memory import markdown_line
+    L.insert(-2, markdown_line())
     open(OUT, "w", encoding="utf-8", newline="\n").write("\n".join(L) + "\n")
 
 

@@ -5,6 +5,7 @@
 """
 import json
 import os
+import re
 import sys
 import urllib.request
 
@@ -30,4 +31,8 @@ match = [r for r in rooms if r["id"] == room_arg or r["name"] == room_arg or roo
 if len(match) != 1:
     sys.exit(f"找不到唯一的房間：{room_arg}（現有：{[r['name'] for r in rooms]}）")
 text = open(text_file, encoding="utf-8").read().strip()
+# 12-14 Claude：09:28 派 Gemini 兩件出題，文字行首 @Gemini 但沒加 --then → 中樞不叫醒，3 小時沒人做。
+# 行首 @Gemini 且沒指定 --then 時自動叫醒 Gemini。
+if then is None and re.search(r"(?m)^\s*@Gemini(?![A-Za-z])", text):
+    then = "gemini"
 print(api("/api/claude_says", {"room": match[0]["id"], "text": text, "then": then}), "→", match[0]["name"])

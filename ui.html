@@ -275,6 +275,7 @@ body.fold .m-sys .bubble::after{display:none}
   <span id="usageBtn" class="pill" title="大家的用量">📊 用量</span>
   <span id="tg" class="pill"><span class="dot"></span>Telegram</span>
   <span id="st" class="pill"><span class="dot"></span>連線中</span>
+  <span id="turn" class="pill" hidden title="這輪的實際接力狀態（中樞的同一份紀錄，#454）"></span>
 </header>
 <div id="pagebar" hidden></div>
 <nav id="rooms" class="rooms"></nav>
@@ -945,6 +946,17 @@ async function poll(){
     const st = $("#st");
     st.className = "pill" + (busy ? " busy" : " on");
     st.lastChild.textContent = busy ? d.status : "就緒";
+    // #454：接力順序直接顯示中樞記的實際狀態（不從訊息裡的「依序回答」標記猜）
+    const tn = $("#turn"), tr = d.turn;
+    tn.hidden = !tr;
+    if(tr){
+      const icon = {"等待":"…","講話中":"🗣","講完":"✓","跳過":"⤼"};
+      tn.textContent = `這輪 ${tr.time}：` + tr.order.map(n => {
+        const s = tr.st[n] || "";
+        return `${n}${icon[s] || "⏭"}`;
+      }).join(" → ");
+      tn.title = tr.order.map(n => `${n}：${tr.st[n]}`).join("\n");
+    }
     const tg = $("#tg"), t = d.telegram;
     if(!t.ok){ tg.className = "pill warn"; tg.lastChild.textContent = "Telegram 連線中"; }
     else if(!t.paired){ tg.className = "pill warn"; tg.lastChild.textContent = `Telegram 未配對：私訊 @${t.bot} 傳 /pair ${t.pair_code}`; }

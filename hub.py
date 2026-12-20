@@ -72,7 +72,10 @@ SOLO_ROOMS = [("solo-nvidia", "我 vs 輝達", "nvidia"), ("solo-gemini", "我 v
 WORK_ROOMS = [("small-pool", "小模型工作群", "deepseek", "nvidia")]   # (id, 名字, 主持, 候補)；Codex 22:40 接入單 small-pool-room-20261119-2234
 import 中樞參數 as 參數  # 使用者 11-21 01:35：可調參數集中在 中樞參數.json（設定頁顯示、AI 讀 H:\Agent共用\中樞參數.md）
 MAX_HOPS = 4  # 每則使用者訊息後，AI 之間用 @名字 互相點名最多接力幾次
+import 程式指令  # noqa: E402  使用者 12-15 09:50：/程式＝解題服務入口
 import 延遲合併  # noqa: E402  工單 #273：待討論回覆先收著，等一段時間沒新的再合併叫醒
+import 指令解析  # noqa: E402  12-18：聊天指令別名表／寄信／一人回／開關先回（純函式，測_中樞指令.py）
+import 信箱  # noqa: E402  12-18：/信 寄給收件人的信箱，醒來時附在收件提示最前面
 _HUB_REF = []
 
 
@@ -96,7 +99,12 @@ TG_HELP = ("直接說話：Claude、Codex 發表意見，Gemini 最後補充挑�
            "/note 文字：只記下，不叫他們（下次叫時會一起看到）\n"
            "/order 換誰先講　/stop 中斷　/new 這個房間開新討論\n/write on 或 off：開關寫檔權限\n"
            "/allow、/deny：同意或拒絕安全相關請求\n/unbind 這個群組靜音　/bind 重新啟用\n"
-           "/用量：顯示用量表（不叫醒 AI）")
+           "/用量：顯示用量表（不叫醒 AI）\n"
+           "指令中英都行（/停＝/stop、/狀態、/新、/同意、/拒、/總是、/寫、/順序、/再、/自動、/筆記、/說明）；縮寫 /cld /co /gem；"
+           "空格有無都行、指令後可換行接正文、大小寫不分\n"
+           "/一人回 正文（/one）：只派給 Claude、Codex 其中沒在忙的一位\n"
+           "/信 名字 正文（@信名字、/mail）：寄信不叫醒，對方醒來時回；/信箱 看未回的信\n"
+           "/程式 題目：交給我們的解題程式（英文走解題服務、中文走中文程式；多題用空行或 1. 2. 分開；只顯示答案和思考過程，不叫醒 AI）")
 
 
 def usage_chat_text():
@@ -219,11 +227,16 @@ class Room:
         if not self.log_name:
             safe = re.sub(r'[\\/:*?"<>|\s]+', "_", self.name)[:30]
             self.log_name = f"{safe}-{time.strftime('%Y%m%d-%H%M%S')}.md"
-        with open(os.path.join(LOG_DIR, self.log_name), "w", encoding="utf-8") as f:
-            f.write(f"# 三方討論：{self.name}\n\n")
-            for m in self.transcript:
-                pre = "旁聽｜" if m.get("kind") == "silent" else ""   # 按日切片的掃描程式（承諾掃描、意思確認、流程體檢）認「## 使用者」，旁聽不算
-                f.write(f"## {pre}{m['who']}（{m.get('src', '')}）{m['time']}\n\n{m['text']}\n\n")
+        # 12-17 09:36 中樞陣亡：別的程式（掃描／防毒）短暫鎖住 log 檔 → PermissionError 一路炸掉 tg_loop。
+        #   紀錄檔只是給人看的副本（狀態另存），寫不進去就跳過這輪、下次 save 再寫，不准拖垮中樞。
+        try:
+            with open(os.path.join(LOG_DIR, self.log_name), "w", encoding="utf-8") as f:
+                f.write(f"# 三方討論：{self.name}\n\n")
+                for m in self.transcript:
+                    pre = "旁聽｜" if m.get("kind") == "silent" else ""   # 按日切片的掃描程式（承諾掃描、意思確認、流程體檢）認「## 使用者」，旁聽不算
+                    f.write(f"## {pre}{m['who']}（{m.get('src', '')}）{m['time']}\n\n{m['text']}\n\n")
+        except OSError as e:
+            print(f"[write_log] 跳過這輪（{type(e).__name__}: {e}）", flush=True)
 
     # ---------- Telegram 目標 ----------
     def targets(self):
@@ -252,6 +265,12 @@ class Room:
     def add(self, who, text, src, kind=None, track=None):
         """src: 電腦 / Telegram / 系統 / 回覆。非 Telegram 來源會轉貼到本房間的群組。
         kind="report" 是完成回報；track 傳 dict 時會記下各群組的 Telegram 訊息編號（之後可更新進度）。"""
+        self.turn_mark({"電腦Codex": "Codex"}.get(who, who), "講完")   # #454：這輪名單上的人發言＝講完
+        if who in ("Claude", "Codex", "電腦Codex", "Gemini") and src != "備援" and kind != "silent":   # 12-18：他回話了→附給他看過的信標已回
+            try:
+                信箱.標已回({"Claude": "claude", "Codex": "codex", "電腦Codex": "codex", "Gemini": "gemini"}[who])
+            except Exception as e:
+                log(f"信箱標已回失敗（{who}）：{type(e).__name__} {e}")
         if kind == "silent":
             # 旁聽（使用者 11-23 18:0x「把我跟大家視窗說的話也同步到主討論，不用喚醒」，視窗同步.py 送來）：
             # 只存進紀錄當上文，下面所有觸發（點名、求救、報錯、轉信、Dot、更正提醒、Telegram）一律跳過
@@ -481,6 +500,49 @@ class Room:
         """只記下：存進討論，不叫任何人。下次有人被叫時會一起看到。"""
         self.add("使用者", text, src, kind="note")
 
+    def mail_cmd(self, text, src, mail):
+        """12-18 使用者 05:03「增加寄信功能…我也走mail，你們醒來時再回覆」：追加到 信箱\\<名字>.jsonl，不叫醒收件人。"""
+        self.add("使用者", text, src, kind="note")
+        if mail["kind"] == "error":
+            self.notice("⚠ " + mail["msg"])
+        elif mail["kind"] == "list":
+            self.notice(信箱.列表文字(mail["who"]))
+        else:
+            信箱.寄(mail["who"], self.id, self.name, mail["body"])
+            self.notice(f"已寄給 {指令解析.顯示名[mail['who']]}，醒來會回")
+
+    def one_reply(self, body, src):
+        """12-18 使用者 05:03「/一人回，系統派發給沒在忙的 claude or codex 其中之一」。
+        忙碌狀態用房間現成的 agent.busy（chain／status 同一份）；兩位都閒照房間「先回」；兩位都忙就排給先空下來的；不叫醒另一位。"""
+        if not body:
+            self.notice("用法：/一人回 正文（只派給 Claude、Codex 其中沒在忙的一位；英文 /one）")
+            return
+        first = "claude"
+        try:
+            c = json.load(open(TG_SETTINGS, encoding="utf-8"))
+            first = (c.get(self.id) or ({} if "開" not in c else c)).get("先回", "claude")
+        except (OSError, ValueError, AttributeError):
+            pass
+        pick = 指令解析.選一人(self.claude.busy, self.codex.busy, first)
+        show = lambda k: 指令解析.顯示名[k]
+        if pick:
+            self.notice(f"一人回：交給 {show(pick)}（另一位{'在忙，不打擾' if (self.codex if pick == 'claude' else self.claude).busy else '沒叫醒'}）。")
+            self.user_says(body, src, pick)
+            return
+        self.notice("一人回：Claude、Codex 都在忙，排給先空下來的那位。")
+
+        def wait_then_send():
+            end = time.time() + 1800
+            while time.time() < end:
+                p = 指令解析.選一人(self.claude.busy, self.codex.busy, first)
+                if p:
+                    self.notice(f"一人回：{show(p)} 空下來了，交給他。")
+                    self.user_says(body, src, p)
+                    return
+                time.sleep(2)
+            self.notice("一人回：等了 30 分鐘兩位都還在忙，先不派（要的話重送）。")
+        threading.Thread(target=wait_then_send, daemon=True).start()
+
     def user_says(self, text, src, target="both", members=None):
         if re.match(r"\s*手搓\s*\S", text or "") and _is_handfill_cmd(text):   # 使用者 11-21 09:14：玩手搓當成系統指令，AI 不必起來
             self.add("使用者", text, src, kind="command")   # add() 會叫手搓網路算並貼回
@@ -488,9 +550,26 @@ class Room:
         # 使用者 11-25 08:28／08:31：開頭打 cld（＝Claude）是在叫 Claude，即使網頁勾的是只問 Codex 也改成只問 Claude
         if re.match(r"\s*cld(?![A-Za-z0-9_])", text or "", re.I):
             target, members = "claude", None
-        if (text or "").strip() in ("/用量", "/usage"):   # 使用者 11-24 02:34：聊天指令顯示用量表，不叫醒 AI
+        _w, _a = 指令解析.解析指令(text)
+        if _w == "/usage" and not _a:   # 使用者 11-24 02:34：聊天指令顯示用量表，不叫醒 AI（12-18：/用量、/usage、大小寫都行）
             self.add("使用者", text, src)
             self.notice(usage_chat_text())
+            return
+        _mail = 指令解析.解析寄信(text)   # 12-18：/信 名字 正文、@信名字 正文、/mail、/信箱；不叫醒收件人
+        if _mail:
+            self.mail_cmd(text, src, _mail)
+            return
+        if _w == "/one":   # 12-18：/一人回 正文＝Claude、Codex 只派給沒在忙的一位
+            self.one_reply(_a, src)
+            return
+        if 程式指令.是指令(text):   # 使用者 12-15 09:50：/程式＝服務入口，只顯示答案＋思考過程，送服務時插隊；不叫醒 AI
+            self.add("使用者", text, src)
+            # 12-15 10:4x：每次重載 程式指令（改顯示／加 log 不必重開中樞）；房間名傳進去寫 log
+            def _跑程式(t=text, s=src, 房=getattr(self, "name", "")):
+                import importlib
+                m = importlib.reload(程式指令)
+                self.notice(m.回覆(t, 來源=s, 房間=房))
+            threading.Thread(target=_跑程式, daemon=True).start()
             return
         if re.match(r"\s*check\b", text or "", re.I):   # 使用者 21:47：開頭打 check（大小寫都行）＝核對用量顯示，錯了自動點名負責人
             self.add("使用者", text, src)
@@ -598,6 +677,7 @@ class Room:
                 # 他自己的監看（H:\Codex用\outputs\inbox-watch）照舊當備援。
                 import 派報生
                 body = f"使用者在「{self.name}」只問你：{text}\n請直接回在那個房間（照你平常回群組的方式）。"
+                body = 信箱.附提示("codex") + body   # 12-18：未回的信附最前面
                 box = 派報生.inbox_drop("電腦Codex", body, "使用者只問Codex")
                 threading.Thread(target=_queue_codex_cli, args=(f"【收件：使用者只問 Codex，請先回】\n收件檔：{box}",),
                                  daemon=True).start()
@@ -640,6 +720,8 @@ class Room:
             how = {"Gemini": "（住 agy 視窗，看到單才回）", "輝達": "（住 OpenCode 視窗，會被叫醒）"}
             self.notice("好一陣子沒講話了，提醒一下這次會回話的：" + " → ".join(a.name + how.get(a.name, "") for a in seq)
                         + "。要換人：開頭寫 @名字，或 Telegram 用「開／關／先回 名字」。")
+        if len(seq) > 1:
+            self.turn_start(seq)
         self.chain([a for a in seq if not a.busy], direct=(len(picked) <= 1 and target in names and target != "dot"))
 
     # ---------- 12-01：Codex 的回合派給電腦Codex（不跑綠色分身） ----------
@@ -668,6 +750,10 @@ class Room:
         body = (f"房間「{self.name}」（room id：{self.id}）有一則要你回（{why}）。派單號：{key}\n"
                 f"請回在**同一個房間**（room id {self.id}），回覆開頭加「〔派單 {key}〕」；同一派單只回一次。\n\n"
                 f"最近的對話：\n{ctx}")
+        try:   # 12-18：未回的信附在收件提示最前面
+            body = 信箱.附提示("codex") + body
+        except Exception as e:
+            log(f"信箱附提示失敗（codex）：{type(e).__name__} {e}")
         ok, err = False, "寫收件檔失敗"
         try:
             import 派報生
@@ -833,13 +919,29 @@ class Room:
                     time.sleep(2)
                 if agent.busy and not self.stop_flag and q and q is self.queue:
                     log(f"[{self.name}] {agent.name} 超過 {hs} 秒還沒講完，下一棒先開始")
+                    self.turn_mark(agent.name, f"超過{hs}秒，下一棒先開始")
                     self.chain(q)
             threading.Thread(target=_handoff, daemon=True).start()
             return
         if self.stop_flag:
             q.clear()
 
+    # #454（使用者 12-10 03:0x「同樣的事實，接不同的輸出方式，這樣就不會我看到的跟你看到的不同」）：
+    # 「這輪」只記一份：誰在名單上、現在各自的狀態（等待／講話中／講完／跳過／換棒）。網頁直接讀這份，不再看標記文字猜順序。
+    def turn_start(self, seq):
+        self.turn = {"time": time.strftime("%H:%M"), "order": [a.name for a in seq],
+                     "st": {a.name: "等待" for a in seq}}
+
+    def turn_mark(self, name, st):
+        t = getattr(self, "turn", None)
+        if not t or name not in t["st"]:
+            return
+        if t["st"][name] in ("講完", "跳過") and st not in ("講完",):
+            return   # 已結束的不倒退
+        t["st"][name] = st
+
     def agent_loop(self, agent, then):
+        self.turn_mark(agent.name, "講話中")
         try:
             while not self.stop_flag:
                 self.run_turn(agent)
@@ -922,6 +1024,10 @@ class Room:
         where = "與 Telegram 群組" if self.targets() else "（這房間沒有連 Telegram）"
         body = (f"（房間「{self.name}」｜現在 {time.strftime('%m-%d %H:%M')}｜目前權限：{perm}｜回覆會以 Claude 身分貼到此房間的網頁{where}）\n\n"
                 + body)
+        try:   # 12-18：未回的信附在收件提示最前面（/信 寄的；他回話後標已回）
+            body = 信箱.附提示("claude") + body
+        except Exception as e:
+            log(f"信箱附提示失敗（claude）：{type(e).__name__} {e}")
         agent.steps, agent.started = ["交給終端機的 Claude…"], time.time()
         log(f"[{self.name}] 交給終端機 Claude")
 
@@ -934,8 +1040,19 @@ class Room:
         return reply
 
     def run_turn(self, agent):
-        if agent is self.codex and codex_relay_on():   # 12-01：Codex 的回合＝派單給電腦Codex，馬上交棒，不擋 Claude／Gemini
+        if agent is self.codex and codex_relay_on():   # 12-01：Codex 的回合＝派單給電腦Codex
+            with self.hub.lock:
+                n0 = sum(1 for m in self.transcript if m.get("who") in ("電腦Codex", "Codex"))
             self.relay_codex()
+            # 使用者 12-09 02:1x「輪流說話的120秒感覺沒生效」：派單一送出就交棒 → Claude 跟 Codex 同時講、接力換棒秒數從沒用到。
+            # 改成等電腦Codex 在本房回覆，最多等「接力換棒秒數」（提早 3 秒收手，讓 _handoff 不會再多叫一棒）。
+            hs = 參數.get("接力換棒秒數") or 0
+            end = time.time() + max(0, hs - 3)
+            while time.time() < end and not self.stop_flag:
+                with self.hub.lock:
+                    if sum(1 for m in self.transcript if m.get("who") in ("電腦Codex", "Codex")) > n0:
+                        break
+                time.sleep(2)
             return
         threading.Thread(target=self.typing, daemon=True).start()
         with self.hub.lock:
@@ -948,11 +1065,23 @@ class Room:
             agent.started = None
             if agent is self.claude and getattr(self.hub, "備援中", False):
                 self.hub.備援中 = False
+            if agent is self.claude:
+                self.hub.終端離線已報 = False
             log(f"[{self.name}] 終端機 Claude 已處理（自己另貼或不補充）")
+            # 使用者 12-10 03:0x「同樣的事實，接不同的輸出方式，這樣就不會我看到的跟你看到的不同」：
+            # 交棒的事實原本只寫進 hub.log，網頁上看不到，所以使用者看到標記「Claude 先」，實際卻是 Codex 先講。
+            # 現在同一件事也貼到房間，讓網頁顯示和紀錄一致。
+            _t = getattr(self, "turn", None)
+            _在輪 = bool(_t) and agent.name in _t["st"] and _t["st"][agent.name] not in ("講完", "跳過")
+            self.turn_mark(agent.name, "跳過")
+            if _在輪:   # 只有在「依序回答」的接力裡才公告；系統通知、巡檢這類收件標 .done 不洗版（12-10 06:36 機器人群組每則巡檢都多一行）
+                self.notice("Claude 這一棒不補充，換下一位。")
             return
         if reply is not None:
             agent.started = None
             # 待討論 #371（使用者 12-02 21:14 同意 B）：備援連續接手只公告一次；終端機回來時公告恢復一次
+            if agent is self.claude:
+                self.hub.終端離線已報 = False
             if agent is self.claude and getattr(self.hub, "備援中", False):
                 self.hub.備援中 = False
                 self.notice("終端機的 Claude 回來了，之後恢復由它回覆。")
@@ -971,6 +1100,18 @@ class Room:
                             "之後連續接手不再逐輪通知，終端機回來時會公告。")
             else:
                 log(f"[{self.name}] 備援接手（靜音，#371）")
+        elif agent is self.claude and not getattr(self.hub, "終端離線已報", False):
+            # 使用者 12-11 22:4x：Windows 更新重開後終端機 312 分沒開，備援照常接手、沒人提醒「CMD 沒開」。
+            # 心跳停了＝終端機程序不在（不是忙）→ 公告一次請使用者開 CMD；終端機回來（上面 備援中 復原）時重置。
+            self.hub.終端離線已報 = True
+            self.hub.備援中 = True
+            try:
+                _gap = int((time.time() - os.path.getmtime(tb.HEARTBEAT)) / 60)
+                _gap_s = f"心跳已停 {_gap} 分鐘"
+            except OSError:
+                _gap_s = "找不到心跳檔"
+            self.notice(f"⚠ 終端機 Claude 的 CMD 沒開（{_gap_s}，可能是重開機／更新後沒拉起）。"
+                        "請開 CMD 到 H:\\Claude用 執行 claude --continue；在那之前由備援 Claude 接手，它不能改檔、跑程式或派工。")
         agent.write = bool(self.hub.state.get("write_mode"))
         prompt = agent.build_prompt(snapshot)
         if agent is self.claude:   # 備援身分：先講清楚自己不能動手，別答應做做不到的事
@@ -1230,6 +1371,7 @@ class Room:
             start = max(0, len(t) - WEB_LIMIT)
         return {"room": self.id, "epoch": self.epoch, "reset": reset, "start": start, "messages": t[start:],
                 "total": len(t), "busy": self.busy, "status": self.status, "order": self.order,
+                "turn": getattr(self, "turn", None),
                 "approval": self.approval,
                 "progress": [{"who": a.name, "steps": list(a.steps), "pending": a.pending,
                               "anchor": getattr(a, "anchor", None),
@@ -1426,10 +1568,53 @@ class Hub:
                 with self.lock:
                     self.state["offset"] = u["update_id"] + 1
                     self.save()
-                try:
-                    self.tg_handle(u.get("message") or {})
-                except Exception as e:
-                    log(f"處理 Telegram 訊息失敗：{e}")
+                self.tg_merge_in(u.get("message") or {})
+
+    # 使用者 12-10 03:3x：「一次訊息的大小加大一點，現在比tele小，會被切段，一些指令會異常」。
+    # 原因：Telegram 單則上限 4096 字，App 會把長貼文自動切成好幾則。中樞把每一則都當成一句新的話，
+    # 所以「依序回答」被觸發好幾次，後面那幾段也沒有開頭的點名。
+    # 改法：同一人在同一個聊天室，送了一則 ≥3500 字的訊息（八成是被切過的），就先暫存，
+    # 等 4 秒內有沒有接續的；收齊再當成一則處理。短訊息照常立刻處理。
+    TG_MERGE_LEN, TG_MERGE_WAIT = 3500, 4.0
+
+    def tg_merge_in(self, msg):
+        key = ((msg.get("chat") or {}).get("id"), (msg.get("from") or {}).get("id"))
+        text = msg.get("text") or ""
+        buf = getattr(self, "_tg_buf", None)
+        if buf is None:
+            buf = self._tg_buf = {}
+        with self.lock:
+            b = buf.get(key)
+            if b is None and len(text) < self.TG_MERGE_LEN:
+                b = None
+            else:
+                if b is None:
+                    b = buf[key] = {"msg": dict(msg), "parts": [], "timer": None}
+                b["parts"].append(text)
+                if b["timer"]:
+                    b["timer"].cancel()
+                b["timer"] = threading.Timer(self.TG_MERGE_WAIT, self._tg_flush, args=(key,))
+                b["timer"].daemon = True
+                b["timer"].start()
+                return
+        self._tg_safe(msg)
+
+    def _tg_flush(self, key):
+        with self.lock:
+            b = self._tg_buf.pop(key, None)
+        if not b:
+            return
+        m = b["msg"]
+        m["text"] = "\n".join(b["parts"])
+        if len(b["parts"]) > 1:
+            log(f"Telegram：{len(b['parts'])} 段被切開的訊息已合併成一則（{len(m['text'])} 字）")
+        self._tg_safe(m)
+
+    def _tg_safe(self, msg):
+        try:
+            self.tg_handle(msg)
+        except Exception as e:
+            log(f"處理 Telegram 訊息失敗：{e}")
 
     def tg_handle(self, msg):
         chat, sender, text = msg.get("chat", {}), msg.get("from", {}), (msg.get("text") or "").strip()
@@ -1449,7 +1634,7 @@ class Hub:
         if sender.get("id") != owner:
             return  # 只聽主人
         mention = f"@{self.username}"
-        first = text.split(" ", 1)[0]
+        first = re.split(r"\s", text, 1)[0]   # 12-18：空白或換行都算指令結尾（原本只認空格，/note 換行正文會被當成別的 bot）
         if first.startswith("/") and "@" in first and not first.lower().endswith(mention.lower()):
             return  # 給別的 bot 的指令
         try:
@@ -1458,8 +1643,9 @@ class Hub:
         except OSError as e:
             log(f"無法更新 Telegram 使用狀態：{type(e).__name__}")
         text = re.sub(re.escape(mention), "", text, flags=re.I).strip()
-        word = text.split(" ", 1)[0].split("@")[0].lower() if text.startswith("/") else ""
-        arg = text.split(" ", 1)[1].strip() if " " in text else ""
+        # 12-18 使用者 05:03／05:07：中英對照（/停＝/stop…）、縮寫（/cld /co /gem）、空格有無都行、指令後可換行、大小寫不分
+        # → 一張別名表（指令解析.py）把 word 正規化成英文指令字，下面各分支只認英文。
+        word, arg = 指令解析.解析指令(text)
 
         if ctype in ("group", "supergroup"):
             muted = self.state["muted_groups"]
@@ -1526,8 +1712,12 @@ class Hub:
         elif word == "/note":
             if arg:
                 room.note(arg, "Telegram")
-        elif word in ("/用量", "/usage"):
+        elif word == "/usage":
             self.bot.send(cid, usage_chat_text())
+        elif word in ("/one", "/mail", "/mailbox"):   # 12-18：/一人回、寄信、信箱；解析在 Room.user_says 開頭（網頁也走同一條）
+            room.user_says(text, "Telegram")
+        elif word.startswith("/程式"):
+            room.user_says(text, "Telegram")
         elif word in ("/help", "/start"):
             self.bot.send(cid, TG_HELP)
         elif word:
@@ -2637,7 +2827,7 @@ def load_bookmarks():
     except (OSError, ValueError):
         return []
 TG_NAMES = {"claude": "claude", "codex": "codex", "gemini": "gemini", "輝達": "nvidia", "nvidia": "nvidia",
-            "deepseek": "deepseek", "dot": "dot"}
+            "deepseek": "deepseek", "dot": "dot", "cld": "claude", "co": "codex", "gem": "gemini"}
 TG_SHOW = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini", "nvidia": "輝達", "deepseek": "DeepSeek", "dot": "Dot"}
 
 
@@ -2658,23 +2848,9 @@ def tg_members(room, text):
     changed = False
     # 使用者 11-20 16:08「開codex指令修一下」：「開 / codex」（斜線）和「開codex 正文」（名字後直接接正文、沒有；）以前都不認得
     # → 只認已知名字、名字後面不能緊接英文字母，指令與名字之間可夾 : ／ /，名字後可接空白／標點再接正文。
-    nm_ = r"(?:claude|codex|gemini|nvidia|deepseek|dot|輝達)"
-    pat = re.compile(rf"\s*(開|關|先回)\s*[:：/／]?\s*({nm_}(?:[ \t,，、/／]+{nm_})*)(?![A-Za-z])\s*[；;。，,\n]?", re.I)
-    while True:
-        m = pat.match(text)
-        if not m:
-            break
-        who = [TG_NAMES[w.lower()] for w in re.findall(nm_, m.group(2), re.I) if w.lower() in TG_NAMES]
-        if not who:
-            break
-        if m.group(1) == "開":
-            on += [w for w in who if w not in on]
-        elif m.group(1) == "關":
-            on = [w for w in on if w not in who]
-        else:
-            first = who[0]
-            on += [first] if first not in on else []
-        text, changed = text[m.end():].lstrip(" ，,、；;\n"), True
+    # 12-18 使用者 05:07：空格有無都行、換行後接正文、大小寫不分、名字吃縮寫（cld／co／gem）→ 解析搬到 指令解析.解析成員指令（可單獨測）
+    text, on, first, ch2 = 指令解析.解析成員指令(text, on, first)
+    changed = changed or ch2
     mm = re.match(r"\s*@\s*([A-Za-z]+|輝達)", text)
     if mm and mm.group(1).lower() in TG_NAMES:
         first, changed = TG_NAMES[mm.group(1).lower()], True
@@ -3488,6 +3664,11 @@ if __name__ == "__main__":
                             full = os.path.join(root, p)
                             _age = now - os.path.getmtime(full) if os.path.exists(full) else 1e9
                             # 12-01 08:4x：D 線 方向句型表.json 剛建好就被快照收走 → 任何檔 30 分內改過都先不收（主人會走 提交前檢查）
+                            # 12-17 Claude：引擎程式（語法模組 下的 .py）一律不快照——每批要過 Kaggle 兩臂才進主線；
+                            #   快照先收進去會讓兩臂舊臂已含改動、等於沒驗（8a192bca9 收了二任的 引擎.py／思考迴圈.py）
+                            if p.endswith(".py") and p.replace("\\", "/").startswith("專案/手搓算術/語法模組/"):
+                                held.append(p)
+                                continue
                             if ((p.endswith(".py") or os.path.basename(p).startswith("result_")) and _age < 7200) or _age < 1800:   # result_*.json：量測誤蓋的結果檔也別被快照收進去
                                 held.append(p)
                             else:

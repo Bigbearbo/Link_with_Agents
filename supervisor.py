@@ -138,6 +138,14 @@ def run():
                         ping_fail += 1
                     if ping_fail >= 4:
                         log("中樞 80 秒沒回應，判定卡死，關掉重開")
+                        try:   # 12-01 使用者：「寫個紀錄，下次看看什麼問題」→ 關掉前先拍系統快照
+                            snap = os.path.join(LOGS, "卡死紀錄", time.strftime("%m%d_%H%M%S") + ".txt")
+                            subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                                            os.path.join(HERE, "卡死快照.ps1"), "-HubPid", str(p.pid), "-Out", snap],
+                                           timeout=60, creationflags=NO_WINDOW)
+                            log(f"卡死快照：{snap}")
+                        except Exception as e:
+                            log(f"卡死快照失敗：{e}")
                         if not down_alerted:
                             hub_down_alert("卡死")
                             down_alerted = True

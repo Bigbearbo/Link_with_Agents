@@ -16,6 +16,7 @@ import glob
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 
@@ -45,12 +46,29 @@ REMIND_SEC = _P("異常提醒間隔小時", 6) * 3600
 OWNER = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini", "輝達": "輝達", "免費池": "Claude"}
 
 
+def _今天已停開(資源):
+    """外部資源補用帳 今天有「停開」這個資源（額度用完、今天不再開）→ True。"""
+    帳 = r"H:\Agent共用\專案\團隊系統\外部資源補用帳.jsonl"
+    今天 = time.strftime("%m-%d")
+    try:
+        with open(帳, encoding="utf-8") as fh:
+            for 行 in fh.readlines()[-300:]:
+                if '"停開"' in 行 and 資源 in 行 and f'"時": "{今天}' in 行:
+                    return True
+    except OSError:
+        pass
+    return False
+
+
 def _usage_stale():
     found = []
     for f in glob.glob(r"H:\Agent共用\*-用量.json"):
         who = os.path.basename(f).replace("-用量.json", "")
         age = (time.time() - os.path.getmtime(f)) / 3600
         # 12-10 Claude：Kaggle-用量.json 只在「Kaggle兩臂.py 取」時累加（用了才寫），閒著不寫不代表壞 → 放寬到 24 小時，免得每 2 小時誤報
+        # 12-14 Claude：ZeroGPU-用量.json 也是「用了才寫」；外部資源補用 當天記了「停開」（額度用完／429）就不算過期
+        if who == "ZeroGPU" and _今天已停開("ZeroGPU"):
+            continue
         if age > {"Kaggle": 24}.get(who, 2):
             found.append((f"用量過期:{who}", OWNER.get(who, "Claude"),
                           f"{who} 的用量檔 {age:.0f} 小時沒更新（{f}）；用量摘要與派工建議會偏舊。"))
@@ -143,6 +161,9 @@ def _stalled_tickets():
         if _dep and int(_dep.group(1)) in 開著:
             continue
         rec = t.get("紀錄") or []
+        # 12-13 Claude：使用者 12-12 09:4x「那幾個是方向…修可以放著」→ 標「方向單…舊線檢視略過」的單是刻意放著，不算停滯（14 張每輪誤報）
+        if t.get("狀態") == "等" and "舊線檢視略過" in str(rec[-1] if rec else ""):
+            continue
         last = str(rec[-1])[:11] if rec else str(t.get("建立", ""))[:11]
         try:
             lt = time.mktime(time.strptime(time.strftime("%Y-") + last, "%Y-%m-%d %H:%M"))
@@ -172,6 +193,15 @@ def _stalled_tickets():
         who = t.get("負責") or "（沒人）"
         if waiting:
             lw = next((str(r) for r in reversed(rec) if str(r)[12:14].startswith("等")), "")
+            # 12-14 Claude：使用者明說「放著」的方向單（12-12 09:4x「方向沒變，修可以放著」）不是卡住，14 張每小時被催＝雜訊；
+            # 「等」理由寫了 放著／方向單／舊線檢視略過 就不報（要重新啟動時改成 做 即可）
+            if re.search(r"方向單|放著|舊線檢視略過", lw):
+                continue
+            # 12-20 Claude（使用者 02:32「正常的就程式幫忙蓋章」）：等的理由寫了「未來日期」（例 等 Codex 週額度重置 12-22 07:09）
+            # 或「穩定點」（金字塔：頂層穩定後再判）→ 等的是已知時點，不是卡住；日期到了才報
+            _今 = time.strftime("%m-%d")
+            if any(d > _今 for d in re.findall(r"\b(1[0-2]-[0-3]\d)\b", lw[12:])) or "穩定點" in lw:
+                continue
             out.append((f"工單停滯:#{t['id']}", "Claude",
                         f"#{t['id']}（負責 {who}，等）等誰太久：{lw[12:90] or '（沒寫等誰）'}（{h:.0f} 小時）｜建議：Claude：催被等的人／改派／改成不等"))
             continue
@@ -246,21 +276,27 @@ def _duplicate_procs():
     兩份合計吃掉 5.6GB）。只報不殺；負責查的是 Claude。"""
     import subprocess
     try:
+        # 12-12 Claude（兩次誤報）：①沒設輸出編碼 → 中文參數變成同一串亂碼（卡前後.py 舊／並 兩臂被當同指令）→ 強制 UTF-8；
+        # ②同指令但父程序不同＝各自的工人（例：每個引擎各帶一個 三線_造表線 --工人）不是重複 → 依（指令, 父程序）分組。
         out = subprocess.run(["powershell", "-NoProfile", "-Command",
+                              "[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
                               "Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | "
-                              "ForEach-Object { \"$($_.ProcessId)`t$([int]($_.WorkingSetSize/1MB))`t$($_.CommandLine)\" }"],
+                              "ForEach-Object { \"$($_.ProcessId)`t$([int]($_.WorkingSetSize/1MB))`t$($_.ParentProcessId)`t$($_.CommandLine)\" }"],
                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30).stdout
     except Exception:
         return []
     groups = {}
     for line in out.splitlines():
-        parts = line.split("	", 2)
-        if len(parts) < 3 or not parts[2].strip():
+        parts = line.split("	", 3)
+        if len(parts) < 4 or not parts[3].strip():
             continue
-        cmd = re.sub(r"\s+", " ", parts[2]).strip()
+        cmd = re.sub(r"\s+", " ", parts[3]).strip()
         if "multiprocessing" in cmd or "spawn_main" in cmd:
             continue   # 平行子程序本來就同指令
-        groups.setdefault(cmd, []).append((parts[0], int(parts[1] or 0)))
+        if "�" in cmd:
+            continue   # 編碼仍壞就不判（寧可漏報，不拿亂碼當同指令）
+        groups.setdefault((cmd, parts[2]), []).append((parts[0], int(parts[1] or 0)))
+    groups = {k[0] + "｜父 " + k[1]: v for k, v in groups.items()}
     res = []
     for cmd, ps in groups.items():
         if len(ps) >= 2 and sum(m for _, m in ps) >= _P("重複程序報警MB", 500):
@@ -321,11 +357,71 @@ def _intent_drift():
     return out
 
 
+def _disk_low():
+    """磁碟快滿:<槽>：C 槽（Claude Code 暫存、scratchpad、Kaggle 打包都在這）剩不到「C槽警戒GB」就通知。
+    12-17 08:4x C 槽剩 0：大修提交寫到一半失敗、Kaggle 資料集建立失敗——事前沒有任何警告。"""
+    import shutil
+    lim = _P("C槽警戒GB", 5)
+    try:
+        free = shutil.disk_usage("C:\\").free / 1024 ** 3
+    except OSError:
+        return []
+    if free < lim:
+        return [("磁碟快滿:C", "Claude",
+                 f"C 槽只剩 {free:.1f} GB（門檻 {lim} GB）。提交、Kaggle 打包、子代理暫存都會失敗｜建議：Claude 把 "
+                 r"%TEMP%\claude\…\scratchpad 裡舊的樹／大檔、%TEMP%\鎖版資料快照 的舊批次搬到 D:\預備垃圾桶；請各線把淨樹放 H:\Claude用\暫存")]
+    return []
+
+
+LIVE_LINES_JSON = r"H:\Agent共用\白板\活線表.json"
+
+
+def _line_idle():
+    """線停擺:<線>：活線表.json 列的「使用者要它繼續」的線，超過「停擺小時」沒有新提交（不算中樞自動快照）或目錄沒更新。
+    使用者 12-17 08:29：「你的怎麼反而常常停住，你看怎麼設計才不會忘了他，請codex提醒也可以」（程式線 12-14 後停了 3 天沒人發現）。
+    通知負責人，也點名「監督」那方（Claude／Codex 互相提醒）。"""
+    try:
+        d = json.load(open(LIVE_LINES_JSON, encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    now, out = time.time(), []
+    for r in d.get("線們", []):
+        if r.get("狀態", "進行") != "進行":
+            continue
+        last = 0
+        paths = r.get("git路徑") or []
+        if paths:
+            try:
+                p = subprocess.run(["git", "-C", r"H:\Agent共用", "log", "-1", "--format=%ct", "--invert-grep",
+                                    "--grep=中樞每小時自動快照", "--"] + paths,
+                                   capture_output=True, text=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                last = int((p.stdout or "0").strip() or 0)
+            except Exception:
+                last = 0
+        for folder in r.get("目錄") or []:
+            try:
+                for root, _dirs, files in os.walk(folder):
+                    for f in files:
+                        last = max(last, os.path.getmtime(os.path.join(root, f)))
+                    if root.count(os.sep) - folder.count(os.sep) >= 2:
+                        _dirs[:] = []
+            except OSError:
+                pass
+        lim = float(r.get("停擺小時", 3)) * 3600
+        if last and now - last > lim:
+            who, sup = r.get("負責", "Claude"), r.get("監督", "")
+            out.append((f"線停擺:{r['線']}", who,
+                        f"{r['線']}（負責 {who}）已 {(now - last) / 3600:.1f} 小時沒有新提交／更新（門檻 {lim / 3600:.0f} 小時）。"
+                        f"使用者要它繼續：{r.get('原話', '')}｜建議：{who} 查線長是否停住，停了就叫醒或重派"
+                        + (f"；@{sup} 請幫忙提醒 {who}" if sup else "")))
+    return out
+
+
 def detect():
     lines = _recent_log_lines()
     return (_usage_stale() + usage_activity.detect() + _call_failures(lines) + _permission_stuck(lines) + _summary_fail(lines)
             + _resident_missing() + _stalled_tickets() + _long_working() + _duplicate_procs() + _codex_quota_stop()
-            + _intent_drift())
+            + _intent_drift() + _line_idle() + _disk_low())
 
 
 def check():

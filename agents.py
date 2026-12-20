@@ -185,6 +185,11 @@ class Agent:
         if not body:
             body = "（沒有新發言，請繼續補充或回應目前的討論。）"
         head = PREAMBLE.replace("{perm}", PERM_RW if self.write else PERM_RO) if self.session is None else ""
+        try:   # 12-18：Codex／Gemini 的未回信（/信 寄的）附在最前面；Claude 走終端機收件，不在這裡
+            import 信箱
+            head = 信箱.附提示({"Codex": "codex", "Gemini": "gemini"}.get(self.name, "?")) + head if self.name in ("Codex", "Gemini") else head
+        except Exception:
+            pass
         return head + body + f"\n\n現在輪到你（{self.name}）發言。"
 
     def _spawn(self, cmd, prompt):

@@ -365,6 +365,15 @@ class Alarm:
             for k in gone:
                 if len(prev[k]) > 1 and prev[k][1] in new_shas:
                     exempt[k] = "搬移"
+            # 12-12 使用者：刪除一律搬進 H:\預備垃圾桶（垃圾桶.py），那邊有同相對路徑＝進垃圾桶，不算刪
+            try:
+                sys.path.insert(0, os.path.join(SHARED, "專案", "團隊系統"))
+                from 垃圾桶 import 在桶裡
+                for k in gone:
+                    if k not in exempt and 在桶裡(k):
+                        exempt[k] = "進垃圾桶"
+            except Exception:
+                pass
             fresh = [k for k in gone if k not in exempt and now - prev[k][0] < 3 * 3600]
             for k in _untracked(fresh):
                 exempt[k] = "新暫存"
@@ -379,8 +388,12 @@ class Alarm:
             except OSError:
                 pass
         self.recent = [(t, k) for t, k in self.recent if now - t < self.WINDOW] + [(now, k) for k in gone]
-        if len(self.recent) >= r["mass_delete"] and now >= self.mass_until:
-            rels = [k for _, k in self.recent]
+        # 12-12 Claude：打包程式「整個 solver\ 刪掉再重抄」時，掃描剛好掃在中間 → 686 檔誤報（實際 git 只少 21 個）。
+        # 刪掉後又長回來的不算；剛刪（< 90 秒）的先等下一輪再判，給重抄時間。
+        self.recent = [(t, k) for t, k in self.recent if not os.path.exists(os.path.join(SHARED, k))]
+        settled = [k for t, k in self.recent if now - t >= 90]
+        if len(settled) >= r["mass_delete"] and now >= self.mass_until:
+            rels = settled
             owners = {owner_of(os.path.join(SHARED, k)) for k in rels} - {""}
             top = {}
             for k in rels:

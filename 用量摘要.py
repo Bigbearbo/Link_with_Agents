@@ -1,13 +1,16 @@
 r"""用量摘要給 AI 讀（使用者 11-21 01:41：「用量儀表板這種也弄成你們的版本，方便大家決定找誰，一個設定檔兩種輸出，數值同一個來源」）。
 
-來源＝網頁用量儀表板讀的同一批檔：H:\Agent共用\{claude,codex,gemini,輝達,免費池}-用量.json（各自的更新程式寫）。
+來源＝網頁用量儀表板讀的同一批檔：H:\Agent共用\{claude,codex,gemini,免費池}-用量.json；輝達讀 OpenRouter API（各自的更新程式寫）。
 這裡只讀不寫來源，產生 H:\Agent共用\用量狀態.md：每位的額度、速度、狀態、重置時間，加一欄「派工建議」。
 中樞每 10 分鐘的巡檢會呼叫 write()；也可手動 python 用量摘要.py。
 """
 import json
 import time
 
+from openrouter_usage import account_daily_quota
+
 import usage_activity
+from quota_windows import deepseek_windows, estimate_from_speed
 
 SRC = r"H:\Agent共用\{}-用量.json"
 OUT = r"H:\Agent共用\用量狀態.md"
@@ -24,6 +27,8 @@ def _load(name):
 def _advice(used, speed, state):
     """派工建議：看已用比例與速度（速度＝已用%÷時間已過%，>1 代表照這速度會在重置前用完）。"""
     s = str(state or "")
+    if s == "OpenRouter 暫無資料":
+        return "⏳ 等待 API 數字"
     if used is not None and used >= 90:
         return "⛔ 快滿，別派"
     # 11-24 02:3x：Codex 照配速目標線（搭重置券）判斷時，建議要跟狀態一致，不再拿速度另判「超速」
@@ -73,11 +78,31 @@ def rows():
         for k in ("five_hour", "seven_day"):
             w = g.get(k) or {}
             out.append(("Gemini", w.get("label", k), w.get("used"), w.get("speed"), w.get("state"), w.get("resets"), g.get("更新")))
-    n = _load("輝達")
-    if n:
-        ratio = n.get("比例")
-        out.append(("輝達", "今天", round(ratio * 100, 1) if ratio is not None else None, None,
-                    f"{n.get('今天呼叫')}/{n.get('每日預算')} 次", "台北 08:00 換日", n.get("更新")))
+        # Gemini 提案 003（12-01，主 agent 12-08 審過實作）：agy 內「Claude and GPT models」副桶另列，
+        # 主 Claude 滿額時看得到 agy 還有 Claude／GPT 配額可用
+        for 組, 窗們 in (g.get("其他組") or {}).items():
+            for k in ("5h", "weekly"):
+                w = (窗們 or {}).get(k) or {}
+                if w:
+                    out.append((f"agy({組})", w.get("label", k), w.get("used"), w.get("speed"), w.get("state"), w.get("resets"), g.get("更新")))
+    from quota_windows import nvidia_window
+
+    quota = account_daily_quota()
+    if quota:
+        w = nvidia_window(quota.used, quota.limit)
+        out.append(("輝達", "今天", w["used"], w["speed"], w["state"], w["resets"], quota.checked_local.isoformat()))
+    else:
+        out.append(("輝達", "今天", None, None, "OpenRouter 暫無資料", None, None))
+    try:
+        import deepseek_agent as dsa
+        ds = dsa._ds()
+        daily, monthly = ds.spent()
+        config = ds.conf()
+        for w in deepseek_windows(daily, monthly, config["每日上限美元"], config["每月上限美元"]):
+            out.append(("DeepSeek", w["label"], w["used"], w["speed"], w["state"], w["resets"],
+                        time.strftime("%Y-%m-%d %H:%M:%S")))
+    except (OSError, ValueError, KeyError, ImportError):
+        pass
     return out
 
 
@@ -128,11 +153,11 @@ def _note_cell(n, upd):
 
 
 def ai_text():
-    L = [f"# 用量狀態（給 AI 讀；{time.strftime('%m-%d %H:%M')} 產生；網頁版＝用量儀表板；數值來源＝H:\\Agent共用\\*-用量.json）", "",
-         "| 誰 | 窗口 | 已用% | 速度 | 狀態 | 重置 | 派工建議 | 註記 | 資料時間 |", "|---|---|---|---|---|---|---|---|---|"]
+    L = [f"# 用量狀態（給 AI 讀；{time.strftime('%m-%d %H:%M')} 產生；網頁版＝用量儀表板；用量來源含 OpenRouter API 及 H:\\Agent共用\\*-用量.json）", "",
+         "| 誰 | 窗口 | 已用% | 速度 | 狀態 | 重置 | 預估用完 | 派工建議 | 註記 | 資料時間 |", "|---|---|---|---|---|---|---|---|---|---|"]
     nt = _notes()
     for who, win, used, speed, state, reset, upd in rows():
-        L.append(f"| {who} | {win} | {'—' if used is None else used} | {'—' if speed is None else speed} | {state or '—'} | {reset or '—'} | "
+        L.append(f"| {who} | {win} | {'—' if used is None else used} | {'—' if speed is None else speed} | {state or '—'} | {reset or '—'} | {(estimate_from_speed(used, speed, reset) if not _stale(upd) else '') or '—'} | "
                  f"{(nt.get(who) or {}).get('建議') or ('⏳ 資料過期，數字可能偏舊' if _stale(upd) else _advice(used, speed, state))} | "
                  f"{_note_cell(nt.get(who), upd)} | {upd or '—'} |")
     g = _load("gemini")
