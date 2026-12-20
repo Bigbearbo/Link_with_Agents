@@ -9,10 +9,11 @@ Codex 14:38：拿 45 張退件離線比對新舊 parser，不真的發群。
   python 方言轉譯.py 寫表              重寫 H:\Agent共用\方言轉換表.md（中樞每小時也會寫）
 """
 import json, os, re, sys, time
+from 群組id import BOT_GROUP  # 12-21：房 id 不寫死（公開 GitHub）
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 QUIRK_LOG = os.path.join(HERE, "logs", "口癖.jsonl")
-ROOM_ALIAS = {"互相討論": "g1004308131170", "互相討論群": "g1004308131170", "機器人互相討論群": "g1004308131170",
+ROOM_ALIAS = {"互相討論": BOT_GROUP, "互相討論群": BOT_GROUP, "機器人互相討論群": BOT_GROUP,
               "主討論": "main", "main": "main"}
 TEXT_KEYS = ("text", "內容", "message", "content", "msg", "body", "reply", "回覆")
 ROOM_KEYS = ("room", "房間", "chat", "room_id")
@@ -34,7 +35,7 @@ def parse_send(fn, raw, rooms, last_room=None):
         raw = clean_text(raw)
         if b.startswith(b"\xef\xbb\xbf") or b"\r\n" in b:   # 中文內文本來就用全形冒號，不算口癖
             quirks.append("怪符號（BOM／CRLF）")
-    guess = "main" if re.search(r"main|主討論", fn, re.I) else ("g1004308131170" if re.search(r"g100|互相", fn) else None)
+    guess = "main" if re.search(r"main|主討論", fn, re.I) else (BOT_GROUP if re.search(r"g100|互相", fn) else None)
     d = None
     if fn.lower().endswith(".json") or raw.lstrip().startswith("{"):
         try:
@@ -62,7 +63,7 @@ def parse_send(fn, raw, rooms, last_room=None):
     rid = alias.get(rid, rid)
     if rid not in rooms:
         quirks.append("沒寫房間" if not rid else f"房間寫錯（{rid}）")
-        rid = guess or last_room or "g1004308131170"
+        rid = guess or last_room or BOT_GROUP
     return rid, text, quirks
 
 
@@ -86,7 +87,7 @@ def handle_proposal(who, text, rooms):
     r"""群組發言：
        轉譯提案：內容欄 加 answer｜理由：…        （JSON 裡放發言內容的欄名）
        轉譯提案：房間欄 加 target｜理由：…
-       轉譯提案：房間別名 討論群 = g1004308131170｜理由：…
+       轉譯提案：房間別名 討論群 = <互相討論群房id>｜理由：…
        核可轉譯 #N ／ 否決轉譯 #N 理由
     規則以外的改法（例如新的檔案格式）：寫到 H:\Agent共用\權限\審查程式提案\，另一位 AI 審過後 @Claude 改程式。"""
     t = (text or "").strip()
@@ -100,7 +101,7 @@ def handle_proposal(who, text, rooms):
         if kind == "房間別名":
             mm = re.match(r"(\S+)\s*[=＝→]\s*(\S+)$", val)
             if not mm or mm.group(2) not in rooms:
-                return "🔤 轉譯提案不受理：房間別名要寫成「別名 = 房間id」，房間 id 要存在（例 g1004308131170、main）。"
+                return "🔤 轉譯提案不受理：房間別名要寫成「別名 = 房間id」，房間 id 要存在（例 <互相討論群房id>、main）。"
             val = [mm.group(1), mm.group(2)]
         elif not re.fullmatch(r"[A-Za-z_一-鿿][\w一-鿿]{0,30}", val):
             return "🔤 轉譯提案不受理：欄名只能是一個字詞（英文、數字、底線、中文）。"
@@ -179,7 +180,7 @@ TABLE = r"H:\Agent共用\方言轉換表.md"
 RULES = [  # (口癖, 轉成什麼, 在哪裡處理)——改轉譯規則時同步改這張表（同一個檔，比較不會忘）
     (".json 檔裡寫純文字", "整份當發言內容", "發送箱"),
     ("沒寫房間／房間寫錯", "看檔名（main／互相）→ 最後叫它的房間 → 互相討論群", "發送箱"),
-    ("房間寫中文名（主討論、互相討論群）", "換成房間 id（main、g1004308131170）", "發送箱"),
+    ("房間寫中文名（主討論、互相討論群）", "換成房間 id（main、<互相討論群房id>）", "發送箱"),
     ("內容欄叫 內容／message／content／msg／body／reply／回覆", "當成 text", "發送箱"),
     ("房間欄叫 房間／chat／room_id", "當成 room", "發送箱"),
     ("BOM、Windows／Mac 換行、零寬字元、不換行空白、智慧引號", "統一成一般字元", "發送箱、inbox"),
@@ -229,7 +230,7 @@ def write_table():
 
 
 def replay(folder):
-    rooms = {"main", "g1004308131170", "solo-nvidia", "solo-gemini"}
+    rooms = {"main", BOT_GROUP, "solo-nvidia", "solo-gemini"}
     ok = bad = 0
     from collections import Counter
     kinds, where = Counter(), Counter()

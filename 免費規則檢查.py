@@ -7,6 +7,7 @@ r"""每天一次：輝達在用的 OpenRouter 免費模型還是不是免費（�
 紀錄：logs\免費規則檢查.jsonl（一天一行）。只查模型價格；每日次數上限（50／1000）不在公開目錄裡，不在這裡查。
 """
 import json, os, time, urllib.request
+from 群組id import BOT_GROUP  # 12-21：房 id 不寫死（公開 GitHub）
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOG = os.path.join(HERE, "logs", "免費規則檢查.jsonl")
@@ -55,7 +56,7 @@ def daily(hub):
     with open(LOG, "a", encoding="utf-8") as f:
         f.write(json.dumps(r, ensure_ascii=False) + "\n")
     if r["問題"]:
-        room = hub.rooms.get("g1004308131170")
+        room = hub.rooms.get(BOT_GROUP)
         if room:
             room.notice("⚠️ OpenRouter 免費檢查：" + "；".join(r["問題"]) +
                         "\n輝達可能開始花錢或叫不動。@Claude 請確認並告訴使用者（換模型要改 opencode.json，屬使用者設定）。")

@@ -6,6 +6,7 @@ Codex 04:34 參考 Slack／Discord／LINE／X 整理的三個入口：
 board(hub, who) → dict；page(hub, who, key) → HTML（右側面板用）。
 """
 import html as _h, json, os, re, time
+from 群組id import BOT_GROUP  # 12-21：房 id 不寫死（公開 GitHub）
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NAMES = ["給你", "Claude", "Codex", "Gemini", "輝達", "DeepSeek", "有下文"]   # 「給你」＝網頁工單 #66
@@ -69,7 +70,7 @@ def following(who):
 
 
 def feed(hub, n=30):
-    room = hub.rooms.get("g1004308131170")
+    room = hub.rooms.get(BOT_GROUP)
     if not room:
         return []
     out = []

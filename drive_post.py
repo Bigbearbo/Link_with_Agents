@@ -8,6 +8,7 @@
 中樞每 20 秒掃一次（hub.py 的 drive_post_loop）；這支也能單獨跑：python drive_post.py 試跑（只列出、不貼）
 """
 import glob, hashlib, json, os, re, shutil, sys, time
+from 群組id import BOT_GROUP  # 12-21：房 id 不寫死（公開 GitHub）
 
 ROOT = r"J:\我的雲端硬碟\群組發言"
 WHO = ("視窗Gemini", "Dot", "視窗ChatGPT")
@@ -15,8 +16,8 @@ WHO = ("視窗Gemini", "Dot", "視窗ChatGPT")
 MAILBOX_YXW = r"H:\Agent共用\agent-通訊\有下文\待處理"
 MAIL_ROUTE = {"視窗ChatGPT": MAILBOX_YXW}
 LEDGER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "drive_post_已處理.json")  # 去重紀錄：原檔內容 sha1 → 處理結果
-ROOMS = {"互相討論": "g1004308131170", "主討論": "main", "main": "main"}
-DEFAULT_ROOM = "g1004308131170"
+ROOMS = {"互相討論": BOT_GROUP, "主討論": "main", "main": "main"}
+DEFAULT_ROOM = BOT_GROUP
 MAX_CHARS = 4000
 SETTLE = 15  # 檔案最後修改後至少等幾秒才貼（雲端硬碟可能還在下載）
 

@@ -10,6 +10,7 @@
 輸出寫在 logs/hub.log、logs/supervisor.log。
 """
 import os, socket, subprocess, sys, time
+from 群組id import BOT_GROUP  # 12-21：房 id 不寫死（公開 GitHub）
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOGS = os.path.join(HERE, "logs")
@@ -97,7 +98,7 @@ def hub_down_alert(code, recovered=False):
     if not recovered:
         try:
             import window_agent as wa
-            wa.nudge("輝達", "g1004308131170", custom="【看門狗通知】中樞陣亡，群組暫時不通；先做手上的事，不用回群組，恢復後會再通知。")
+            wa.nudge("輝達", BOT_GROUP, custom="【看門狗通知】中樞陣亡，群組暫時不通；先做手上的事，不用回群組，恢復後會再通知。")
         except Exception:
             pass
     log("陣亡通報已送出" if not recovered else "恢復通報已送出")

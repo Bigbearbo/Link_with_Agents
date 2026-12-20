@@ -7,6 +7,7 @@ r"""每日流程體檢（使用者 11-20 07:05「需要一個專門思考如何�
   備援接手次數、輝達套句被拿掉次數、同步點逾時、誤會更正新增、求救卡／報錯、叫醒失敗、小 AI 發言數
 """
 import glob, importlib, json, os, re, sys, time
+from 群組id import BOT_GROUP  # 12-21：房 id 不寫死（公開 GitHub）
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "logs", "流程體檢")
@@ -119,7 +120,7 @@ def daily(hub):
     if time.localtime().tm_hour < 7 or os.path.exists(os.path.join(OUT, f"{day}.md")):
         return
     p, m, pick = run(day)
-    room = hub.rooms.get("g1004308131170")
+    room = hub.rooms.get(BOT_GROUP)
     if room:
         nz = "、".join(f"{k} {v}" for k, v in m.items() if v not in (0, "0／0"))
         room.notice(f"🩺 今日流程體檢：{nz or '各項都是 0'}\n{pick[:600]}\n全文 {p}。\n"

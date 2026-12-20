@@ -11,6 +11,7 @@ r"""派報生：每位 AI 訂閱自己想追的消息，並自己設定「什麼
   python 派報生.py 巡視      總指揮巡視報告（印出並寫 H:\Agent共用\總指揮日誌.md）
 """
 import json, os, re, sys, time
+from 群組id import BOT_GROUP  # 12-21：房 id 不寫死（公開 GitHub）
 
 
 def _P(名, 預設):
@@ -187,7 +188,7 @@ def wake_loop(hub, log):
     """中樞背景執行：每 2 分鐘掃一次，符合就叫醒（視窗 agent 用叫醒通道，其他用群組點名）。"""
     import window_agent as wa
     last_time = time.strftime("%Y-%m-%d %H:%M")
-    room = hub.rooms.get("g1004308131170")
+    room = hub.rooms.get(BOT_GROUP)
     last_idx = len(room.transcript) if room else 0
     cooldown = {}
     try:   # 開機時已有的請求不補送；之後（含第一輪累積喚醒寫的）都要送
@@ -197,7 +198,7 @@ def wake_loop(hub, log):
     while True:
         time.sleep(120)
         try:
-            room = hub.rooms.get("g1004308131170")
+            room = hub.rooms.get(BOT_GROUP)
             changes = new_changes(last_time)
             last_time = time.strftime("%Y-%m-%d %H:%M")
             msgs = []
@@ -243,7 +244,7 @@ def wake_loop(hub, log):
                         room.notice(f"@{name} {text.splitlines()[0][:200]}（全文在 {r}）")
                     r = f"收件檔＋群組 @：{r}"
                 elif name in wa.HOMES:
-                    r = wa.nudge(name, "g1004308131170", custom=text)
+                    r = wa.nudge(name, BOT_GROUP, custom=text)
                     if "只留單" in r:   # agy（Gemini）沒有輸入框介面：留一張單，它的 等單.py 會醒
                         r = ticket_drop(name, text, rq.get("原因") or "提醒") + f"（{r}）"
                 elif room and name in ("DeepSeek", "Codex", "Claude"):
@@ -288,7 +289,7 @@ def wake_loop(hub, log):
                 text = (f"【派報生】{news}\n（你訂的「{kw}」；小 AI 判斷要現在叫你。規則在 {SUBS[name]}）" if news else
                         f"【派報生】你訂的「{kw}」有新消息：{why}。要不要處理你自己決定；規則在 {SUBS[name]}。")
                 if name in wa.HOMES:
-                    r = wa.nudge(name, "g1004308131170", custom=text)
+                    r = wa.nudge(name, BOT_GROUP, custom=text)
                 elif room and name in ("DeepSeek", "Codex", "Claude"):
                     if any(f"@{name}" in m[2] for m in msgs):
                         r = "群組已點名，不重複叫"

@@ -66,6 +66,18 @@ PORT = 8765
 WEB_LIMIT = 150  # 網頁一次最多載入幾則（節省瀏覽器記憶體）
 ACK_DELAY = 60  # 工作超過這麼多秒，才先貼出第一句話
 MAIN = "main"
+
+
+def _本機群組():
+    """12-21 使用者 06:19 同意：機器人互相討論群的 Telegram 房 id 不寫死在程式（會推到公開 GitHub），改讀本機 secrets/群組id.txt（已 gitignore）。"""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "secrets", "群組id.txt"), encoding="utf-8") as f:
+            return f.read().strip() or MAIN
+    except OSError:
+        return MAIN
+
+
+BOT_GROUP = _本機群組()
 SHARED_ROOM_NAME = "機器人互相討論群"  # 共用區通知與 inbox 貼到這個房間（可在 tg_state 的 shared_room 指定 id）
 SOLO_ROOMS = [("solo-nvidia", "我 vs 輝達", "nvidia"), ("solo-gemini", "我 vs Gemini", "gemini"),
               ("solo-dot", "我 vs Dot", "dot"), ("solo-deepseek", "我 vs DeepSeek", "deepseek")]
@@ -2027,7 +2039,7 @@ def make_handler(hub):
                 if op == "report" and str(data.get("text") or "").strip():
                     code = er.report(who, data["text"])
                     try:
-                        hub.room("g1004308131170").notice(f"📝 新回報 [{code}]（{who}）：{str(data['text'])[:200]}——要認領請到網頁「報錯」頁按「我來」，或 python 異常偵測.py 認領 {code} <名字>")
+                        hub.room(BOT_GROUP).notice(f"📝 新回報 [{code}]（{who}）：{str(data['text'])[:200]}——要認領請到網頁「報錯」頁按「我來」，或 python 異常偵測.py 認領 {code} <名字>")
                     except Exception:
                         pass
                     return self._json({"ok": True, "code": code})
@@ -2040,7 +2052,7 @@ def make_handler(hub):
                     note = res.pop("notice", "")
                     if note:
                         try:
-                            hub.room("g1004308131170").notice(note)
+                            hub.room(BOT_GROUP).notice(note)
                         except Exception:
                             pass
                     return self._json(res)
@@ -3380,7 +3392,7 @@ if __name__ == "__main__":
                     with open(news, encoding="utf-8") as f:
                         rows = [l.rstrip("\n").split("\t", 1)[-1] for l in f if l.strip()]
                     os.remove(news)
-                    hub.room("g1004308131170").notice(
+                    hub.room(BOT_GROUP).notice(
                         f"📥 雲端硬碟有 {len(rows)} 份新的或更新的研究檔（App 的 GPT／Gemini 放的），已鏡像到 "
                         "`H:\\Agent共用\\專案\\外部研究\\雲端硬碟\\`（索引 `_索引.md`）。一律【未驗證】，用前先核對：\n"
                         + "\n".join(f"• {r}" for r in rows[:15]) + (f"\n……還有 {len(rows) - 15} 份" if len(rows) > 15 else ""))
@@ -3399,7 +3411,7 @@ if __name__ == "__main__":
         shown = None
         while True:
             busy = wa.opencode_busy("輝達")
-            rid = wa.LAST_ROOM.get("輝達") or "g1004308131170"
+            rid = wa.LAST_ROOM.get("輝達") or BOT_GROUP
             try:
                 if busy:
                     if shown and shown != rid:
@@ -3433,7 +3445,7 @@ if __name__ == "__main__":
                     if old and old[0] == mt:
                         continue
                     d = _j.load(open(p, encoding="utf-8-sig"))
-                    rid = str(d.get("room") or "g1004308131170")
+                    rid = str(d.get("room") or BOT_GROUP)
                     if old and old[1] != rid and old[0] is not None:
                         hub.room(old[1]).set_window_status(name, done=True)
                     txt = str(d.get("text") or "").strip()
@@ -3442,7 +3454,7 @@ if __name__ == "__main__":
                     hub.room(rid).set_window_status(name, None if fin else (txt or None), fin)
                     seen[name] = (mt, rid)
                 except Exception as e:
-                    seen[name] = (os.path.getmtime(p) if os.path.exists(p) else None, (seen.get(name) or (0, "g1004308131170"))[1])
+                    seen[name] = (os.path.getmtime(p) if os.path.exists(p) else None, (seen.get(name) or (0, BOT_GROUP))[1])
                     log(f"{name} 狀態檔讀不懂：{type(e).__name__} {e}")
             time.sleep(3)
     threading.Thread(target=status_file_loop, daemon=True).start()
@@ -3474,8 +3486,8 @@ if __name__ == "__main__":
                         if not text:
                             raise ValueError("沒有內容")
                         new_q = dialect.log_quirks(name, fn, quirks)
-                        if new_q and hub.rooms.get("g1004308131170"):
-                            hub.rooms["g1004308131170"].notice(f"方言轉譯：{name} 第一次出現「{'、'.join(new_q)}」，已照常代貼（{fn}）。"
+                        if new_q and hub.rooms.get(BOT_GROUP):
+                            hub.rooms[BOT_GROUP].notice(f"方言轉譯：{name} 第一次出現「{'、'.join(new_q)}」，已照常代貼（{fn}）。"
                                                                "統計：PY H:\\Claude用\\三方討論\\方言轉譯.py 口癖")
                         cid = "box-" + _h.sha1(f"{name}|{rid}|{text}".encode()).hexdigest()[:20]
                         r = _u.Request(f"http://127.0.0.1:{PORT}/api/agent_says", headers={"X-Agent-Key": keys[name], "Content-Type": "application/json"},
@@ -3536,7 +3548,7 @@ if __name__ == "__main__":
                 for (name, rid), n in list(wa.NUDGE_COUNT.items()):
                     if n >= wa.NUDGE_MAX and ("nudge", name, rid) not in warned:
                         warned.add(("nudge", name, rid))
-                        r = hub.rooms.get(rid) or hub.room("g1004308131170")
+                        r = hub.rooms.get(rid) or hub.room(BOT_GROUP)
                         r.notice(f"⏱ 提醒：{name} 這張待回單已經叫醒 {n} 次還沒回，不再自動叫。可能卡在視窗的確認框，或視窗沒開。\n"
                                  f"@Claude 總指揮請查：{name} 的視窗開著嗎、是不是卡在確認框（使用者 11-20 01:08：異常喚醒負責 AI）")
                         r.stop_flag = False
@@ -3555,7 +3567,7 @@ if __name__ == "__main__":
                         p95 = hist[int(len(hist) * 0.95) - 1]
                         for r_ in new:
                             if "-搜尋" not in str(r_.get("who")) and r_.get("cost", 0) > max(3 * p95, 0.005):
-                                hub.room("g1004308131170").notice(
+                                hub.room(BOT_GROUP).notice(
                                     f"⏱ 提醒：DeepSeek 一次呼叫花了 ${r_['cost']:.4f}，是平常（P95 ${p95:.4f}）的 {r_['cost'] / p95:.0f} 倍"
                                     f"（輸入 {r_.get('in')} token）。可能讀了大檔或對話太長。")
             except Exception as e:
@@ -3603,7 +3615,7 @@ if __name__ == "__main__":
                     except Exception as e:
                         log(f"待審區送件失敗：{type(e).__name__} {e}")
                     log(f"共用區保護：{f} 被改，已改回 git 版，被改版存 {keep}")
-                    hub.room("g1004308131170").notice(
+                    hub.room(BOT_GROUP).notice(
                         f"🛡 共用區保護：`{f}` 有沒經過 Claude 的改動（可能是雲端 App 或哪位 AI），已改回上一版。"
                         f"被改的內容沒丟，存在中樞 `共用區被改備份\\{os.path.basename(keep)}`；要保留請在群組說，Claude 會併回去。")
                 # 單一來源的副本（使用者 06:58）：team-system 技能入口只改中樞的 skill-team-system.md，六份副本由這裡覆蓋
@@ -3637,7 +3649,7 @@ if __name__ == "__main__":
                 try:
                     import importlib
                     _msg = importlib.import_module("異常偵測").check()
-                    _rm = hub.rooms.get("g1004308131170")
+                    _rm = hub.rooms.get(BOT_GROUP)
                     if _msg and _rm:
                         _rm.notice(_msg)
                 except Exception as e:
@@ -3740,7 +3752,7 @@ if __name__ == "__main__":
         def recent_msgs(hours=2):
             out = []
             cut = time.time() - hours * 3600
-            for rid in ("g1004308131170",):  # Codex 09:14：主討論是使用者的私人對話，不外送給免費模型；只送機器人互相討論群
+            for rid in (BOT_GROUP,):  # Codex 09:14：主討論是使用者的私人對話，不外送給免費模型；只送機器人互相討論群
                 r = hub.rooms.get(rid)
                 for m in (r.transcript[-80:] if r else []):
                     if m.get("who") == "系統":
@@ -3845,7 +3857,7 @@ if __name__ == "__main__":
                 calls = _t[0] if _t else None
                 if calls is not None and calls >= 0.9 * wa.NVIDIA_DAILY_BUDGET and not warned_day.get(time.strftime("%m%d")):
                     warned_day[time.strftime("%m%d")] = True
-                    hub.room("g1004308131170").notice(f"⏱ 輝達今天已呼叫模型 {calls} 次（預算 {wa.NVIDIA_DAILY_BUDGET}），快到上限，派工暫停。")
+                    hub.room(BOT_GROUP).notice(f"⏱ 輝達今天已呼叫模型 {calls} 次（預算 {wa.NVIDIA_DAILY_BUDGET}），快到上限，派工暫停。")
                 cap, _rel, _left = wa.nvidia_dispatch_limit()  # 平時 70%；最後 4 小時 900＋分段還回的保留額（使用者 07:15）
                 if calls is not None and calls >= cap:
                     continue
@@ -3865,12 +3877,12 @@ if __name__ == "__main__":
                 last[t["id"]] = time.time()
                 text = (f"【中樞派工】你現在沒事，請做待辦 #{t['id']} 的一小步（30 分鐘內做得完的量）：{t.get('標題', '')}。"
                         f"怎麼驗：{t.get('怎麼驗', '照接手卡')}。開始前 `PY H:\\Agent共用\\待辦\\待辦.py 做 {t['id']} \"輝達：做哪一步\"`；"
-                        "做完把結果（指令＋輸出或檔名）用發送箱貼到互相討論群（room g1004308131170）。卡住就寫「@Claude 請幫我：」。")
-                r = wa.nudge(name, "g1004308131170", custom=text)
+                        "做完把結果（指令＋輸出或檔名）用發送箱貼到互相討論群（room 機器人互相討論群）。卡住就寫「@Claude 請幫我：」。")
+                r = wa.nudge(name, BOT_GROUP, custom=text)
                 with open(os.path.join(HERE, "logs", "派工.log"), "a", encoding="utf-8") as f:
                     f.write(f"{time.strftime('%m-%d %H:%M')} {name} #{t['id']} {r}\n")
                 if r == "已送進視窗":
-                    hub.room("g1004308131170").notice(f"📋 派工：輝達閒著，派待辦 #{t['id']}（{str(t.get('標題', ''))[:40]}）的一小步。")
+                    hub.room(BOT_GROUP).notice(f"📋 派工：輝達閒著，派待辦 #{t['id']}（{str(t.get('標題', ''))[:40]}）的一小步。")
             except Exception as e:
                 log(f"派工失敗：{type(e).__name__} {e}")
     threading.Thread(target=dispatch_loop, daemon=True).start()
@@ -3884,7 +3896,7 @@ if __name__ == "__main__":
             try:
                 w = ds.audit().get("警告") or []
                 if w and w != last:
-                    hub.room("g1004308131170").notice("DeepSeek 對帳：" + "；".join(w))
+                    hub.room(BOT_GROUP).notice("DeepSeek 對帳：" + "；".join(w))
                 last = w
             except Exception as e:
                 log(f"DeepSeek 對帳失敗：{type(e).__name__} {e}")
@@ -3967,7 +3979,7 @@ if __name__ == "__main__":
                             room.notice(f"🔐 {name} 的視窗在等你按權限：{what} {pat}".strip()[:300] + "\n（到它的 OpenCode 視窗按允許／拒絕；這則只是通知）")
                         # 使用者 11-21 07:59：「這種權限問題可以讓他先問你們看怎麼解決，需要再找我要權限」→ 同時丟到互相討論群，
                         # 依路徑點名維護者（Codex用→Codex，其他→Claude）；派報生依「權限」關鍵字叫醒，先試副本／代跑，不行才請使用者按
-                        bot = hub.rooms.get("g1004308131170")
+                        bot = hub.rooms.get(BOT_GROUP)
                         if bot:
                             owner = "Codex" if "Codex用" in str(pat) else "Claude"
                             bot.notice(f"🔐 權限卡住：{name} 要 {what} {pat}".strip()[:300] +

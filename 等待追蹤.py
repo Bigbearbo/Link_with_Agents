@@ -7,6 +7,7 @@ r"""誰在等誰（同步點）追蹤。使用者 11-20 06:28：「感覺是同�
   python 等待追蹤.py  → 印出目前的等待點
 """
 import json, os, re, time
+from 群組id import BOT_GROUP  # 12-21：房 id 不寫死（公開 GitHub）
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GOALS = {"輝達": r"H:\免費模型用\目標.md", "Gemini": r"H:\Gemini用\目標.md", "DeepSeek": r"H:\DeepSeek用\目標.md"}
@@ -42,7 +43,7 @@ def remind(hub):
         st = json.load(open(STATE, encoding="utf-8"))
     except (OSError, ValueError):
         st = {}
-    room = hub.rooms.get("g1004308131170")
+    room = hub.rooms.get(BOT_GROUP)
     if not room:
         return
     for w in waits():

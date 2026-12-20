@@ -6,6 +6,7 @@ r"""把三方討論中樞（聊天程式）推上 GitHub（使用者 11-20 08:36
 hub 每小時呼叫 periodic()：距上次推送超過 6 小時、且有新提交才推。
 """
 import json, os, re, subprocess, sys, time
+from 群組id import BOT_GROUP  # 12-21：房 id 不寫死（公開 GitHub）
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "logs", "github推送.json")
@@ -83,7 +84,7 @@ def periodic(hub=None, every_h=6):
         return None
     msg = run(True)
     if msg.startswith("⛔") or msg.startswith("遠端") or msg.startswith("✅"):
-        room = hub and hub.rooms.get("g1004308131170")
+        room = hub and hub.rooms.get(BOT_GROUP)
         if room:
             room.notice("GitHub 推送：" + msg + ("" if msg.startswith("✅") else "\n@Claude 請處理。"))
     return msg
