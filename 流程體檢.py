@@ -20,6 +20,26 @@ def day_logs(day):
     return txt
 
 
+def _reply_stats(logs):
+    """每房：使用者最後一段發言之後沒有任何非系統標頭＝沒人回；延遲＝每段使用者發言(段尾)到下一個非系統標頭的分鐘數中位。"""
+    unanswered, delays = 0, []
+    for txt in logs.values():
+        hs = [(g.group(1), int(g.group(2)) * 60 + int(g.group(3)))
+              for g in re.finditer(r"^## (\S+?)(?:（[^）]*）)?\s*\d\d-\d\d (\d\d):(\d\d)", txt, re.M)]
+        hs = [h for h in hs if not h[0].startswith("系統")]
+        for i, (who, t) in enumerate(hs):
+            if not who.startswith("使用者"):
+                continue
+            if i + 1 < len(hs) and hs[i + 1][0].startswith("使用者"):
+                continue   # 連續發言只看段尾
+            if i + 1 >= len(hs):
+                unanswered += 1
+            else:
+                delays.append((hs[i + 1][1] - t) % 1440)
+    delays.sort()
+    return unanswered, (delays[len(delays) // 2] if delays else "無")
+
+
 def metrics(day):
     md = day[5:]   # MM-DD
     logs = day_logs(day)
@@ -30,6 +50,8 @@ def metrics(day):
     m["輝達套句被拿掉"] = allt.count("拿掉一句沒附檔名")
     m["小 AI 發言"] = len(re.findall(r"^## 小AI·", allt, re.M))
     m["使用者發言"] = len(re.findall(r"^## 使用者", allt, re.M))
+    # 12-21：使用者發言多是好事（他在指導），只報不當異常；真正該看的是「發言後有沒有被回、多久被回」
+    m["使用者發言沒人回（房數）"], m["使用者發言→回覆延遲中位(分)"] = _reply_stats(logs)
     try:
         sys.path.insert(0, HERE)
         w = importlib.import_module("等待追蹤").waits()
@@ -86,7 +108,8 @@ def ai_pick(m, day):
         sys.path.insert(0, r"H:\Agent共用\ai-call")
         pool = importlib.import_module("免費AI池")
         prompt = ("下面是一個多 AI 協作聊天系統某一天的流程指標。請用繁體中文挑出最多 3 件最該修的問題，"
-                  "每件一行：「問題｜依據哪個數字｜建議的最小修法」。數字是 0 的不要提；沒有明顯問題就回「今天沒有要修的」。\n"
+                  "每件一行：「問題｜依據哪個數字｜建議的最小修法」。數字是 0 的不要提；"
+                  "「使用者發言」是使用者主動指導的次數，多是好事，絕不能當問題或建議限速／緩衝，只能看「沒人回」「回覆延遲」；沒有明顯問題就回「今天沒有要修的」。\n"
                   + json.dumps(m, ensure_ascii=False))
     except Exception as e:
         return f"（AI 挑選沒跑成：{type(e).__name__}）"
@@ -122,7 +145,7 @@ def daily(hub):
     p, m, pick = run(day)
     room = hub.rooms.get(BOT_GROUP)
     if room:
-        nz = "、".join(f"{k} {v}" for k, v in m.items() if v not in (0, "0／0"))
+        nz = "、".join(f"{k} {v}" for k, v in m.items() if v not in (0, "0／0") and k != "使用者發言")
         room.notice(f"🩺 今日流程體檢：{nz or '各項都是 0'}\n{pick[:600]}\n全文 {p}。\n"
                     "@Claude 請叫「流程優化員」子代理（.claude\\agents\\flow-optimizer.md）處理：權限內可還原的直接修＋記自決紀錄，"
                     "跟使用者／權限有關的寫成提案（使用者 11-20 07:07）。")
