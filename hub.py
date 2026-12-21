@@ -1441,7 +1441,16 @@ class Hub:
             tmp = STATE + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(self.state, f, ensure_ascii=False, indent=1)
-            os.replace(tmp, STATE)
+            # 12-21 09:26 中樞陣亡：別的程序（讀收件／備份／防毒）正開著 tg_state.json → Windows replace 存取被拒。
+            # 重試幾次；真的換不過去就留 .tmp、這輪不存（下次 save 會再寫），不讓整個中樞崩潰。
+            for i in range(8):
+                try:
+                    os.replace(tmp, STATE)
+                    break
+                except PermissionError:
+                    time.sleep(0.25 * (i + 1))
+            else:
+                log("⚠ tg_state.json 被別的程序占用，這輪狀態沒存（下次再存）")
             for r in self.rooms.values():
                 r.write_log()
 
