@@ -18,6 +18,7 @@ MAIL_ROUTE = {"視窗ChatGPT": MAILBOX_YXW}
 LEDGER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "drive_post_已處理.json")  # 去重紀錄：原檔內容 sha1 → 處理結果
 ROOMS = {"互相討論": BOT_GROUP, "主討論": "main", "main": "main"}
 DEFAULT_ROOM = BOT_GROUP
+DEFAULT_ROOMS = {"視窗Gemini": "main"}  # 使用者 12-22 15:0x「NEON的訊息現在沒同步到主討論了，修一下」：Neon 沒寫房間就貼主討論；要貼互相討論群就明寫
 MAX_CHARS = 4000
 SETTLE = 15  # 檔案最後修改後至少等幾秒才貼（雲端硬碟可能還在下載）
 
@@ -101,8 +102,8 @@ def pending():
                 yield w, p
 
 
-def parse(text):
-    room = DEFAULT_ROOM
+def parse(text, who=""):
+    room = DEFAULT_ROOMS.get(who, DEFAULT_ROOM)
     m = re.match(r"\s*房間\s*[:：]\s*(\S+)\s*\n", text)
     if m:
         name = m.group(1)
@@ -141,7 +142,7 @@ def scan(post, dry=False):
                 move(p, "已貼出")
                 done.append((who, name, f"已投《有下文》信箱 mail-{mid}"))
                 continue
-            room, body = parse(text)
+            room, body = parse(text, who)
             why = ("房間不收：只能貼「互相討論」或「主討論」。" if room is None else
                    "內容是空的。" if not body else
                    f"太長（{len(body)} 字，上限 {MAX_CHARS}）；請精簡，長文放雲端硬碟，貼文附檔名。" if len(body) > MAX_CHARS else None)

@@ -326,6 +326,9 @@ def _mask(t):
             t = rx.sub(rep, t)
     except Exception:
         pass
+    # 12-22：Colab 連線權杖（一長串亂碼&埠號）、授權碼這類，使用者貼給某個視窗用的 → 不進群組
+    t = re.sub(r"(?<![\w/.-])[\w-]{16,}&(?:port=)?\d{2,5}\b", "（連線權杖，已遮）", t)
+    t = re.sub(r"(?<![\w/.-])(?=[\w-]*\d)(?=[\w-]*[a-z])(?=[\w-]*[A-Z])[\w-]{20,}(?![\w/.-])", "（像金鑰的一串，已遮）", t)
     return t
 
 
@@ -403,8 +406,11 @@ def run(names, dry=False, backfill_n=0, room=None, use_ai=True):
     if backfill_n:
         items = items[-backfill_n:]
     ok_all = True
+    # 12-22：積了一批時每則都等小 AI 寫摘要，10 分鐘被中樞砍掉、進度又只在最後才存 → 每次從頭來、07:02 後一則都沒進主討論。
+    #   改：摘要合計最多 240 秒，超過就截前 200 字；每貼一則馬上存已貼清單。
+    起 = time.time()
     for it in items:
-        text = compose(it, use_ai)
+        text = compose(it, use_ai and time.time() - 起 < 240)
         if dry:
             print(f"--- 使用者（在 {it['window']} 視窗）{it['time']} ---\n{text}\n")
             continue
@@ -413,6 +419,7 @@ def run(names, dry=False, backfill_n=0, room=None, use_ai=True):
             if not r.get("ok"):
                 raise RuntimeError(r)
             sent.append(it["key"])
+            save_state(dict(load_state(), sent=sent[-1000:]))      # 讀取位置不動，只存已貼清單；中途被砍下次接著貼
             print(f"已貼：{it['window']} {it['time']} {it['user'][:30]}")
         except Exception as e:
             ok_all = False

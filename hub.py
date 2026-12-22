@@ -2216,6 +2216,7 @@ def make_handler(hub):
                             dialect.log_quirks(who, "(直接發言)", ["發言內容是 JSON 包裝"])
                     except ValueError:
                         pass
+                text = dialect.統一點名(text, who)   # 12-22 縮寫表：@終端機Claude、@Neon → 正式名
                 if who == "Codex" and codex_relay_on():   # 12-01：Codex 的席位＝電腦Codex；對上派單、同一派單只貼一次
                     who = "電腦Codex"
                     text, dup = relay_mark_reply(room, text)

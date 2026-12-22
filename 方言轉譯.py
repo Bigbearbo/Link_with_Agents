@@ -176,6 +176,40 @@ def stats():
         print(f"{a}\t{q}\t{n}")
 
 
+# ── 縮寫表（使用者 12-22 15:1x：「這個就是縮寫表了，大家有自己的認知，加入縮寫表就能繼續運作」）──
+# 12-22 起因：Neon 寫「@終端機Claude」，程式只認「@Claude」，一整個下午沒叫醒。名字的別名只放這一張，中樞、收件監看都叫 統一點名()。
+縮寫表 = r"H:\Agent共用\縮寫表.json"
+_縮 = [None, None]      # 檔案時間、內容（改表不用重開）
+
+
+def _載縮寫():
+    try:
+        t = os.path.getmtime(縮寫表)
+        if _縮[0] != t:
+            d = json.load(open(縮寫表, encoding="utf-8"))
+            人 = {k: v for k, v in d.items() if isinstance(v, dict) and v.get("點名")}      # 跟網頁「縮寫」按鈕同一張表；能被 @ 的才有 點名
+            對 = {a: k for k, v in 人.items() for a in v.get("別名", []) if a not in 人}      # 正式名不准當別人的別名
+            _縮[:] = [t, (對, set(人) | {"有下文", "大家", "全部", "all", "使用者"})]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass            # 表寫壞了：沿用上一份，沒有就當沒有別名
+    return _縮[1] or ({}, set(AIS))
+
+
+def 統一點名(text, who=None):
+    """@別名 → @正式名（長的先比）。給 who 時，不認得的 @名字 記進口癖帳，之後補表。"""
+    對, 認得 = _載縮寫()
+    名們 = sorted([*對, *認得], key=len, reverse=True)
+    if not 名們:
+        return text
+    式 = re.compile(r"(?<![\w.])[@＠](" + "|".join(re.escape(n) + (r"(?![A-Za-z0-9_])" if n[-1].isascii() else "") for n in 名們) + ")")
+    新 = 式.sub(lambda m: "@" + 對.get(m[1], m[1]), text)
+    if who:
+        生 = {m[1] for m in re.finditer(r"(?<![\w.])[@＠]([A-Za-z\u4e00-\u9fff][\w\u4e00-\u9fff]{1,11})", 新) if not 式.match(新, m.start())}
+        if 生:
+            log_quirks(who, "(點名)", [f"不認得的名字 @{x}（補進 縮寫表.json）" for x in sorted(生)])
+    return 新
+
+
 TABLE = r"H:\Agent共用\方言轉換表.md"
 RULES = [  # (口癖, 轉成什麼, 在哪裡處理)——改轉譯規則時同步改這張表（同一個檔，比較不會忘）
     (".json 檔裡寫純文字", "整份當發言內容", "發送箱"),
@@ -191,6 +225,7 @@ RULES = [  # (口癖, 轉成什麼, 在哪裡處理)——改轉譯規則時同�
     ("放在 inbox 的來源子資料夾（Dot／視窗Gemini／其他App）", "資料夾名當寄件人", "inbox 工單"),
     ("Google 文件 .gdoc", "**轉不了**：退件並在群組貼連結，請改存 .md／.txt", "inbox 工單"),
     ("檔名有 草稿／draft／.tmp", "**不發**（防誤發）", "發送箱"),
+    ("叫法不同（@終端機Claude、@Neon）", "照 `H:\\Agent共用\\縮寫表.json` 換成正式名；要加叫法直接加一行，不用重開", "點名、收件監看"),
 ]
 
 
