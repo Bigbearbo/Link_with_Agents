@@ -38,7 +38,7 @@ STUCK = 15 * 60               # 一輪做超過 15 分鐘還沒完：先貼使�
 QUIET = 60                    # 沒有明確結束記號的來源（輝達、Gemini）：最後回覆後安靜 60 秒才算這輪完
 USER_MAX, SHORT = 1500, 200
 CODEX_HUMAN = {"composer", "remote_ios", "queue", "user", "send_user_message_async_question"}
-SUMMARIZERS = [("groq", None), ("nvidia", None)]   # 免費AI池：Groq（gpt-oss-120b，每天約 1000 次）→ NVIDIA NIM 備援
+SUMMARIZERS = [("nvidia", None)]   # 免費AI池 NVIDIA NIM，約 15～25 秒一則；失敗就截前 200 字。12-22 拿掉 Groq：每天只有 100 次，額滿後每則原地等 180 秒才換家
 
 
 # ---------- 共用 ----------
