@@ -2483,11 +2483,13 @@ def usage_summary():
             out.append({"name": name, "missing": True})
             continue
         wins = [x for x in (_usage_window(d.get("five_hour"), "5小時"), _usage_window(d.get("seven_day"), "7天")) if x]
-        if name == "Codex":   # Codex 23:35：本輪「四天用滿」目標線，跟七天時間線分開標
+        if name in ("Codex", "Claude"):   # Claude 12-22 起也有配速檔（沒開始／已結束就照原本時間線）；Codex 23:35：本輪「四天用滿」目標線，跟七天時間線分開標
             try:
                 import datetime as _dt
-                plan = json.load(open(r"H:\Agent共用\codex-配速.json", encoding="utf-8"))
+                plan = json.load(open(rf"H:\Agent共用\{name.lower()}-配速.json", encoding="utf-8"))
                 t0 = _dt.datetime.fromisoformat(plan["開始"]).timestamp()
+                if name == "Claude" and not 0 <= time.time() - t0 < float(plan["天數"]) * 86400:
+                    raise ValueError("配速計畫沒在進行")
                 goal = max(0.0, min(100.0, (time.time() - t0) / (float(plan["天數"]) * 86400) * 100))
                 for w in wins:
                     if w["label"] == "7天":
@@ -2497,7 +2499,7 @@ def usage_summary():
                             if w["used"] <= goal + 5:
                                 w["state"], w["empty_at"] = ("照計畫" if w["used"] >= goal - 10 else "落後計畫"), ""
                                 plan_note = (f"照「{w['goal_label']}」配速（搭重置券），目前 {w['used']:.0f}%／目標 {goal:.0f}%"
-                                             + ("，落後，可以多派工給 Codex" if w["used"] < goal - 10 else ""))
+                                             + (f"，落後，可以多派工給 {name}" if w["used"] < goal - 10 else ""))
                             else:
                                 w["state"] = "超過計畫"
                                 plan_note = f"比「{w['goal_label']}」配速快：目前 {w['used']:.0f}%／目標 {goal:.0f}%"

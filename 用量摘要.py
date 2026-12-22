@@ -45,12 +45,15 @@ def _advice(used, speed, state):
 
 
 
-def _codex_plan(used):
-    """使用者 11-22 22:30：Codex 規劃搭重置券用完週額度時別寫超速，改跟 codex-配速.json 的目標線比。回 (狀態, 說明) 或 None。"""
+def _codex_plan(used, 誰="Codex"):
+    """使用者 11-22 22:30：Codex 規劃搭重置券用完週額度時別寫超速，改跟 <誰>-配速.json 的目標線比（12-22 起 Claude 也有；計畫沒開始或已結束不用）。回 (狀態, 說明) 或 None。"""
     import datetime as _dt, time as _t
     try:
-        p = json.load(open(r"H:\Agent共用\codex-配速.json", encoding="utf-8"))
-        goal = max(0.0, min(100.0, (_t.time() - _dt.datetime.fromisoformat(p["開始"]).timestamp()) / (float(p["天數"]) * 86400) * 100))
+        p = json.load(open(rf"H:\Agent共用\{誰.lower()}-配速.json", encoding="utf-8"))
+        goal = (_t.time() - _dt.datetime.fromisoformat(p["開始"]).timestamp()) / (float(p["天數"]) * 86400) * 100
+        if 誰 != "Codex" and not 0 <= goal < 100:
+            return None
+        goal = max(0.0, min(100.0, goal))
     except (OSError, ValueError, KeyError):
         return None
     if used is None:
@@ -59,7 +62,7 @@ def _codex_plan(used):
     if used > goal + 5:
         return "超過計畫", f"比「{lab}」快：目前 {used:.0f}%／目標 {goal:.0f}%"
     st = "照計畫" if used >= goal - 10 else "落後計畫"
-    return st, f"照「{lab}」配速（搭重置券），目前 {used:.0f}%／目標 {goal:.0f}%" + ("，落後，可以多派工給 Codex" if st == "落後計畫" else "")
+    return st, f"照「{lab}」配速（搭重置券），目前 {used:.0f}%／目標 {goal:.0f}%" + ("，落後，可以多派工給 {誰}".format(誰=誰) if st == "落後計畫" else "")
 
 def rows():
     out = []
@@ -67,7 +70,8 @@ def rows():
     if c:
         for k in ("five_hour", "seven_day"):
             w = c.get(k) or {}
-            out.append(("Claude", w.get("label", k), w.get("used"), w.get("speed"), w.get("state"), w.get("resets"), c.get("更新")))
+            cp = _codex_plan(w.get("used"), "Claude") if k == "seven_day" else None
+            out.append(("Claude", w.get("label", k), w.get("used"), w.get("speed"), (cp[0] if cp else None) or w.get("state"), w.get("resets"), c.get("更新")))
     x = _load("codex")
     if x:
         w = x.get("seven_day") or {}
