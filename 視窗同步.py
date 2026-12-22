@@ -327,13 +327,16 @@ def _mask(t):
     except Exception:
         pass
     # 12-22：Colab 連線權杖（一長串亂碼&埠號）、授權碼這類，使用者貼給某個視窗用的 → 不進群組
+    # Google 授權碼 4/0A…：斜線後面的亂碼下面兩條不遮（怕誤傷路徑），12-22 15:44 因此漏了一次 → 單獨一條
+    t = re.sub(r"(?<!\w)\d/0?[A-Za-z][\w-]{15,}", "（Google 登入碼，已遮）", t)
     t = re.sub(r"(?<![\w/.-])[\w-]{16,}&(?:port=)?\d{2,5}\b", "（連線權杖，已遮）", t)
     t = re.sub(r"(?<![\w/.-])(?=[\w-]*\d)(?=[\w-]*[a-z])(?=[\w-]*[A-Z])[\w-]{20,}(?![\w/.-])", "（像金鑰的一串，已遮）", t)
     return t
 
 
 def summarize(it, use_ai=True):
-    reply = (it.get("reply") or "").strip()
+    it = dict(it, user=_mask(it.get("user") or ""), reply=_mask(it.get("reply") or ""))   # 送外部 AI 摘要前先遮
+    reply = it["reply"].strip()
     if not reply:
         return "", "無回覆"
     if len(reply) <= SHORT:
