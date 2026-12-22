@@ -361,16 +361,25 @@ def _disk_low():
     """磁碟快滿:<槽>：C 槽（Claude Code 暫存、scratchpad、Kaggle 打包都在這）剩不到「C槽警戒GB」就通知。
     12-17 08:4x C 槽剩 0：大修提交寫到一半失敗、Kaggle 資料集建立失敗——事前沒有任何警告。"""
     import shutil
+    out = []
+    try:   # 12-22 19:26 H 槽剩 3.8 GB 開新工作樹才撞到：23 棵用過沒收、每棵約 4.6 GB
+        h, limh = shutil.disk_usage("H:\\").free / 1024 ** 3, _P("H槽警戒GB", 20)
+        if h < limh:
+            out.append(("磁碟快滿:H", "Claude",
+                        f"H 槽只剩 {h:.1f} GB（門檻 {limh} GB）｜建議：git -C H:\\Agent共用 worktree list，把用完的工作樹備份未提交改動後收掉"
+                        "（做法：白板\\Claude筆記本.md「工作樹收放」）"))
+    except OSError:
+        pass
     lim = _P("C槽警戒GB", 5)
     try:
         free = shutil.disk_usage("C:\\").free / 1024 ** 3
     except OSError:
-        return []
+        return out
     if free < lim:
-        return [("磁碟快滿:C", "Claude",
+        return out + [("磁碟快滿:C", "Claude",
                  f"C 槽只剩 {free:.1f} GB（門檻 {lim} GB）。提交、Kaggle 打包、子代理暫存都會失敗｜建議：Claude 把 "
                  r"%TEMP%\claude\…\scratchpad 裡舊的樹／大檔、%TEMP%\鎖版資料快照 的舊批次搬到 D:\預備垃圾桶；請各線把淨樹放 H:\Claude用\暫存")]
-    return []
+    return out
 
 
 LIVE_LINES_JSON = r"H:\Agent共用\白板\活線表.json"
