@@ -8,8 +8,11 @@ r"""遮考題：使用者貼的題組不給大家看，考試才算數（使用�
 別則訊息裡照抄同一題的，也遮。對話紀錄匯出.py、最近全文 都走這裡；使用者的網頁和總指揮的收件不遮。
 自測：python -B -X utf8 遮考題.py
 """
+import os
 import re
+import time
 
+收件夾 = r"H:\Claude用\Beta保留尺\收件"          # 完整的題組放這裡，不在共用區；只有總指揮讀
 幾題算考題 = 3
 _答行 = re.compile(r"(?im)^[ \t>*-]*(?:answer|ans|答案|標答|標準答案)[ \t]*[:：].*$")
 _題號 = re.compile(r"^\s*(?:Q?\d+\s*[.、):：]\s*|[-*]\s+)")
@@ -53,6 +56,20 @@ def 遮(文: str, 看過: set = None) -> str:
     return 文
 
 
+def 收(文: str, 夾: str = 收件夾) -> str:
+    """使用者剛貼上來的話：有題組就整則存檔，聊天室只留一行（使用者 12-24 07:09「我貼題目就自動走隱藏」）。存不了就照原樣，不能弄丟他的話。"""
+    if not 找(文):
+        return 文
+    號 = time.strftime("%m%d_%H%M%S")
+    try:
+        os.makedirs(夾, exist_ok=True)
+        with open(os.path.join(夾, 號 + ".txt"), "x", encoding="utf-8", newline="\n") as f:
+            f.write(文)
+    except OSError:
+        return 文
+    return 遮(文).replace("題目不給看。要用請找總指揮〕", f"已收好，編號 {號}。題目只有總指揮看得到〕")
+
+
 def _自測():
     題 = "gpt\nNora had 18 stickers. She gave 5 away. How many are left?\nAnswer: 13\nTom has 3 red pens and 4 blue pens. How many pens?\nAnswer: 7\n\nAnn reads 5 pages a day. How many in 3 days?\nAnswer: 15 pages\n做完跟我說"
     看, 出 = set(), ""
@@ -65,6 +82,14 @@ def _自測():
                   ("有題號、中文答案", "Nora" not in 遮("1. Nora had 18 stickers and lost 2 of them.\n答案：16\n2. Tom has 3 red pens and 4 blue pens.\n答案：7\n3. Ann reads 5 pages a day for 3 days.\n答案：15"))):
         if not 對:
             錯.append(說)
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        出 = 收(題, d)
+        檔 = os.listdir(d)
+        for 說, 對 in (("存了完整的", len(檔) == 1 and open(os.path.join(d, 檔[0]), encoding="utf-8").read() == 題), ("聊天室沒有題目", "Nora" not in 出 and "編號" in 出 and 出.startswith("gpt")),
+                      ("一般的話不動", 收("這題 Tom has 3 pens 怎麼想", d) == "這題 Tom has 3 pens 怎麼想"), ("存不了就照原樣", 收(題, os.path.join(d, 檔[0])) == 題)):
+            if not 對:
+                錯.append(說)
     print(f"遮考題 自測：{'全過' if not 錯 else '敗 ' + '、'.join(錯)}")
     return bool(錯)
 

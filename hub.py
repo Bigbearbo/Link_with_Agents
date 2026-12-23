@@ -86,6 +86,7 @@ import 中樞參數 as 參數  # 使用者 11-21 01:35：可調參數集中在 �
 MAX_HOPS = 4  # 每則使用者訊息後，AI 之間用 @名字 互相點名最多接力幾次
 import 程式指令  # noqa: E402  使用者 12-15 09:50：/程式＝解題服務入口
 import 延遲合併  # noqa: E402  工單 #273：待討論回覆先收著，等一段時間沒新的再合併叫醒
+import 遮考題  # noqa: E402  使用者 12-24 07:09：貼題組自動藏
 import 指令解析  # noqa: E402  12-18：聊天指令別名表／寄信／一人回／開關先回（純函式，測_中樞指令.py）
 import 信箱  # noqa: E402  12-18：/信 寄給收件人的信箱，醒來時附在收件提示最前面
 _HUB_REF = []
@@ -510,6 +511,7 @@ class Room:
     # ---------- 操作 ----------
     def note(self, text, src):
         """只記下：存進討論，不叫任何人。下次有人被叫時會一起看到。"""
+        text = 遮考題.收(text or "")
         self.add("使用者", text, src, kind="note")
 
     def mail_cmd(self, text, src, mail):
@@ -588,6 +590,7 @@ class Room:
             who = re.sub(r'^\s*check\s*', '', text, flags=re.I).strip()
             threading.Thread(target=lambda: self.run_usage_check(who), daemon=True).start()
             return
+        text = 遮考題.收(text or "")   # 使用者 12-24 07:09：貼題組就自動藏，原文存檔只給總指揮
         if src == "Telegram" and target == "both":
             text, members = tg_members(self, text)          # 使用者 11-19 08:47：Telegram 用設定檔決定誰回、誰先回
             if text is None:
