@@ -11,6 +11,7 @@ r"""對話紀錄匯出給外部模型 AI（使用者 11-21 01:51「你處理即�
 import glob, importlib.util, json, os, re, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import 遮考題
 import 隱私篩
 
 SRC = os.path.join(HERE, "logs-按日")
@@ -49,7 +50,7 @@ def hub_notes(lib):
     return out
 
 
-def convert(text, room=None, day=None, ann=None, lib=None):
+def convert(text, room=None, day=None, ann=None, lib=None, seen=None):
     parts = re.split(r"(?m)^(?=## )", text)
     out, kept, held, idx, tagged = [], 0, 0, 0, 0
     for p in parts:
@@ -57,6 +58,7 @@ def convert(text, room=None, day=None, ann=None, lib=None):
             out.append(p); continue
         idx += 1
         head, _, body = p.partition("\n")
+        body = 遮考題.遮(body, seen)          # 使用者貼的題組不給看（12-24 06:56）；先遮再篩，他另外說的話才留得下來
         ok, cleaned, why = 隱私篩.check(body)
         if ok:
             seg = head + "\n" + cleaned; kept += 1
@@ -88,11 +90,12 @@ def main():
             ann = lib.Annotator(hub_notes(lib))
         except Exception as e:
             print(f"註解版：載入註解來源失敗（{type(e).__name__} {e}），這次匯出不加標籤")
+    seen = set()          # 認出來的題目，兩間房、每一天共用
     for room in ROOMS:
         os.makedirs(os.path.join(DST, room), exist_ok=True)
         for f in sorted(glob.glob(os.path.join(SRC, room, "*.md"))):
             day = os.path.basename(f)[:-3]
-            t, k, h, g = convert(open(f, encoding="utf-8").read(), room, day, ann, lib)
+            t, k, h, g = convert(open(f, encoding="utf-8").read(), room, day, ann, lib, seen)
             hdr = f"<!-- 匯出自中樞 logs-按日；已過隱私篩：金鑰／信箱／電話遮掉，學生資料、未公開研究數字等整則留本機（{k} 則匯出、{h} 則保留） -->\n"
             if ann is not None:
                 hdr += (f"<!-- 註解版：每則最後一行〔註解版｜編號〕＝標籤【種類｜誰加的：細節】，沒有就寫「未註解」（本檔 {g}／{k + h} 則有註解）。"
