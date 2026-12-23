@@ -89,6 +89,15 @@ import 延遲合併  # noqa: E402  工單 #273：待討論回覆先收著，等�
 import 遮考題  # noqa: E402  使用者 12-24 07:09：貼題組自動藏
 import 指令解析  # noqa: E402  12-18：聊天指令別名表／寄信／一人回／開關先回（純函式，測_中樞指令.py）
 import 信箱  # noqa: E402  12-18：/信 寄給收件人的信箱，醒來時附在收件提示最前面
+def _藏題組(text):
+    """使用者貼的題組：整則原文存 D 槽，聊天室留一行。每次重讀 遮考題.py，之後改規則不必重開中樞；改壞了就照原樣放行，不能弄丟使用者的話。"""
+    try:
+        return importlib.reload(遮考題).收(text or "")
+    except Exception as e:  # noqa: BLE001
+        log(f"藏題組失敗，照原樣：{type(e).__name__} {e}")
+        return text or ""
+
+
 _HUB_REF = []
 
 
@@ -511,7 +520,7 @@ class Room:
     # ---------- 操作 ----------
     def note(self, text, src):
         """只記下：存進討論，不叫任何人。下次有人被叫時會一起看到。"""
-        text = 遮考題.收(text or "")
+        text = _藏題組(text)
         self.add("使用者", text, src, kind="note")
 
     def mail_cmd(self, text, src, mail):
@@ -590,7 +599,7 @@ class Room:
             who = re.sub(r'^\s*check\s*', '', text, flags=re.I).strip()
             threading.Thread(target=lambda: self.run_usage_check(who), daemon=True).start()
             return
-        text = 遮考題.收(text or "")   # 使用者 12-24 07:09：貼題組就自動藏，原文存檔只給總指揮
+        text = _藏題組(text)   # 使用者 12-24 07:09：貼題組就自動藏，原文存檔只給總指揮
         if src == "Telegram" and target == "both":
             text, members = tg_members(self, text)          # 使用者 11-19 08:47：Telegram 用設定檔決定誰回、誰先回
             if text is None:

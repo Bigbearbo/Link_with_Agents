@@ -12,7 +12,8 @@ import os
 import re
 import time
 
-收件夾 = r"H:\Claude用\Beta保留尺\收件"          # 完整的題組放這裡，不在共用區；只有總指揮讀
+收件夾 = r"D:\使用者貼的題組"          # 整則原文放這裡（使用者 12-24 07:18「完整的放d槽，切壞了還能搶救」），不在共用區；只有總指揮讀
+備用夾 = r"H:\Claude用\Beta保留尺\收件"          # D 槽寫不進去才用
 幾題算考題 = 3
 _答行 = re.compile(r"(?im)^[ \t>*-]*(?:answer|ans|答案|標答|標準答案)[ \t]*[:：].*$")
 _題號 = re.compile(r"^\s*(?:Q?\d+\s*[.、):：]\s*|[-*]\s+)")
@@ -34,7 +35,7 @@ def 找(文: str) -> tuple:
         題 = 段[-1] if 段 else ""
         if i == 0:          # 第一題前面可能是使用者自己說的話（gpt、幫我測）：只有連著答案的那幾行算題目
             行們 = 題.rstrip("\n").split("\n")
-            while len(行們) > 1 and not re.search(r"[A-Za-z]+(?:\W+[A-Za-z]+){4}", 行們[0]):
+            while len(行們) > 1 and not re.search(r"[.。?？!！]\s*$|[A-Za-z]+(?:\W+[A-Za-z]+){4}|\d", 行們[0]):          # gpt、幫我測：留；像一句話的都當題目，寧可多藏（原文在 D 槽）
                 行們 = 行們[1:]
             題 = "\n".join(行們)
             開頭 = 文.rindex(題, 0, m.start()) if 題 else m.start()
@@ -60,12 +61,24 @@ def 收(文: str, 夾: str = 收件夾) -> str:
     """使用者剛貼上來的話：有題組就整則存檔，聊天室只留一行（使用者 12-24 07:09「我貼題目就自動走隱藏」）。存不了就照原樣，不能弄丟他的話。"""
     if not 找(文):
         return 文
-    號 = time.strftime("%m%d_%H%M%S")
-    try:
-        os.makedirs(夾, exist_ok=True)
-        with open(os.path.join(夾, 號 + ".txt"), "x", encoding="utf-8", newline="\n") as f:
-            f.write(文)
-    except OSError:
+    for 放 in (夾, 備用夾) if 夾 == 收件夾 else (夾,):
+        for 第 in range(1, 1000):          # 同一秒貼好幾批：編號往後加，不能因為檔名一樣就露出來
+            號 = time.strftime("%m%d_%H%M%S") + (f"_{第}" if 第 > 1 else "")
+            try:
+                os.makedirs(放, exist_ok=True)
+                with open(os.path.join(放, 號 + ".txt"), "x", encoding="utf-8", newline="\n") as f:
+                    f.write(文)
+                break
+            except FileExistsError:
+                if not os.path.isdir(放):
+                    號 = ""
+                    break
+            except OSError:
+                號 = ""
+                break
+        if 號:
+            break
+    else:
         return 文
     return 遮(文).replace("題目不給看。要用請找總指揮〕", f"已收好，編號 {號}。題目只有總指揮看得到〕")
 
@@ -87,7 +100,10 @@ def _自測():
         出 = 收(題, d)
         檔 = os.listdir(d)
         for 說, 對 in (("存了完整的", len(檔) == 1 and open(os.path.join(d, 檔[0]), encoding="utf-8").read() == 題), ("聊天室沒有題目", "Nora" not in 出 and "編號" in 出 and 出.startswith("gpt")),
-                      ("一般的話不動", 收("這題 Tom has 3 pens 怎麼想", d) == "這題 Tom has 3 pens 怎麼想"), ("存不了就照原樣", 收(題, os.path.join(d, 檔[0])) == 題)):
+                      ("一般的話不動", 收("這題 Tom has 3 pens 怎麼想", d) == "這題 Tom has 3 pens 怎麼想"), ("同一秒收三批都藏", all("Nora" not in 收(題, d) for _ in range(3)) and len(os.listdir(d)) == 4),
+                      ("首行是中文句子也藏", "兩顆球" not in 收("甲有兩顆球。\n又拿一顆，有幾顆？\nAnswer: 3\n乙有 3 顆。\nAnswer: 3\n丙有 4 顆。\nAnswer: 4", d)),
+                      ("首行是短英文句也藏", "Alpha" not in 收("gpt\nAlpha has two.\nHow many?\nAnswer: 2\nBeta has 3.\nAnswer: 3\nC has 4.\nAnswer: 4", d)),
+                      ("存不了就照原樣", 收(題, os.path.join(d, 檔[0])) == 題)):
             if not 對:
                 錯.append(說)
     print(f"遮考題 自測：{'全過' if not 錯 else '敗 ' + '、'.join(錯)}")
