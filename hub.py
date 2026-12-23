@@ -92,7 +92,7 @@ import 信箱  # noqa: E402  12-18：/信 寄給收件人的信箱，醒來時�
 def _藏題組(text):
     """使用者貼的題組：整則原文存 D 槽，聊天室留一行。每次重讀 遮考題.py，之後改規則不必重開中樞；改壞了就照原樣放行，不能弄丟使用者的話。"""
     try:
-        return importlib.reload(遮考題).收(text or "")
+        return _il.reload(遮考題).收(text or "")
     except Exception as e:  # noqa: BLE001
         log(f"藏題組失敗，照原樣：{type(e).__name__} {e}")
         return text or ""

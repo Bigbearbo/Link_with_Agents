@@ -104,7 +104,8 @@ def ask_terminal(room_name, body, should_stop, on_wait=None):
     t0 = time.time()
     limit = _timeout_now()
     if not monitor_alive():
-        limit = min(limit, MONITOR_WAIT)
+        # 12-22 使用者「等你一點時間沒回才叫備援」：每次現讀參數（改了不必重啟中樞），守衛（工具\監看守衛.py）會在這段時間叫醒終端機
+        limit = min(limit, _P("監看停止後等待分", 8) * 60)
         _log_monitor_gap(rid, room_name)
     try:
         while time.time() - t0 < limit:
