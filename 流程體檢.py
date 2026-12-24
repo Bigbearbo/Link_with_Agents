@@ -6,7 +6,7 @@ r"""每日流程體檢（使用者 11-20 07:05「需要一個專門思考如何�
 指標（全部從現有紀錄算，不用 AI）：
   備援接手次數、輝達套句被拿掉次數、同步點逾時、誤會更正新增、求救卡／報錯、叫醒失敗、小 AI 發言數
 """
-import glob, importlib, json, os, re, sys, time
+import glob, importlib, json, os, re, statistics, sys, time
 from 群組id import BOT_GROUP  # 12-21：房 id 不寫死（公開 GitHub）
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -22,6 +22,8 @@ def day_logs(day):
 
 def _reply_stats(logs):
     """每房：使用者最後一段發言之後沒有任何非系統標頭＝沒人回；延遲＝每段使用者發言(段尾)到下一個非系統標頭的分鐘數中位。"""
+    # 流程優化員 12-25：①原本偶數則取後面那則當中位，[2, 7] 報成 7（實為 4.5）②一天才 2 則就下「過長」的結論
+    #   → 改真中位；少於 5 則只列最長那則、不報中位；滿 5 則另附最長與幾點。
     unanswered, delays = 0, []
     for txt in logs.values():
         hs = [(g.group(1), int(g.group(2)) * 60 + int(g.group(3)))
@@ -35,9 +37,37 @@ def _reply_stats(logs):
             if i + 1 >= len(hs):
                 unanswered += 1
             else:
-                delays.append((hs[i + 1][1] - t) % 1440)
-    delays.sort()
-    return unanswered, (delays[len(delays) // 2] if delays else "無")
+                delays.append(((hs[i + 1][1] - t) % 1440, f"{t // 60:02d}:{t % 60:02d}"))
+    if not delays:
+        return unanswered, "無"
+    longest = "最長 %d 分（%s 那則）" % max(delays)
+    if len(delays) < 5:
+        return unanswered, f"只有 {len(delays)} 則，太少不算中位；{longest}"
+    return unanswered, f"{statistics.median(d for d, _ in delays):g}（{len(delays)} 則，{longest}）"
+
+
+def _repeat_errors(lines, least=20):
+    """中樞日誌最近 24 小時，同一句錯誤（數字不看）出現滿 least 次的 → 「句子 ×次數」。
+    流程優化員 12-25：累積喚醒壞了一整天、700 次，「報錯」卻是 0，因為那個指標只數使用者報的。
+    日誌每行只有時分秒：從最後一行往回走，時間跳大＝跨到前一天；走滿 24 小時就停。"""
+    count, last, day, end = {}, None, 0, None
+    for l in reversed(lines):
+        g = re.match(r"(\d\d):(\d\d):(\d\d) (.*)", l)
+        if not g:
+            continue
+        t = int(g.group(1)) * 3600 + int(g.group(2)) * 60 + int(g.group(3))
+        if last is not None and t - last > 600:   # 各執行緒寫入會差幾秒，留 10 分寬
+            day += 1
+        last = t
+        end = t if end is None else end
+        if day * 86400 + end - t > 86400:
+            break
+        s = g.group(4)
+        if "key=" in s or not re.match(r"[^\[#｜]{0,30}?(錯誤|失敗)", s):
+            continue
+        s = re.sub(r"\d+", "N", s)[:70]
+        count[s] = count.get(s, 0) + 1
+    return [f"{s} ×{n}" for s, n in sorted(count.items(), key=lambda x: -x[1]) if n >= least]
 
 
 def metrics(day):
@@ -73,6 +103,11 @@ def metrics(day):
         m["報錯"] = sum(1 for l in open(os.path.join(HERE, "logs", "報錯.jsonl"), encoding="utf-8") if md in l or day in l)
     except OSError:
         m["報錯"] = 0
+    try:
+        with open(os.path.join(HERE, "logs", "hub.log"), encoding="utf-8", errors="replace") as f:
+            m["中樞同一錯誤重複（近 24 小時滿 20 次）"] = "；".join(_repeat_errors(f.readlines())) or 0
+    except OSError:
+        m["中樞同一錯誤重複（近 24 小時滿 20 次）"] = "讀不到"
     try:
         wake = [l for l in open(os.path.join(HERE, "logs", "叫醒.log"), encoding="utf-8") if l.startswith(md)]
         m["叫醒失敗"] = sum(1 for l in wake if "叫不醒" in l or "不再自動叫" in l)   # Gemini「沒有開視窗或不支援，只留單」是設計如此，不算

@@ -55,6 +55,8 @@ def rules():
             r = json.load(open(p, encoding="utf-8"))
         except (OSError, ValueError):
             continue
+        if not isinstance(r, dict):   # 流程優化員 12-25：訂閱\調整.json 是清單（訂閱收件.py 用的），12-24 07:01 起讓整支每 2 分鐘壞一次、700 次都沒推
+            continue
         acc = r.get("累積")
         if isinstance(acc, dict) and acc.get("開", True):
             name = os.path.basename(p)[:-5]
