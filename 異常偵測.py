@@ -69,7 +69,7 @@ def _usage_stale():
         # 12-14 Claude：ZeroGPU-用量.json 也是「用了才寫」；外部資源補用 當天記了「停開」（額度用完／429）就不算過期
         if who == "ZeroGPU" and _今天已停開("ZeroGPU"):
             continue
-        if age > {"Kaggle": 24}.get(who, 2):
+        if age > {"Kaggle": 24, "ZeroGPU": 24}.get(who, 2):          # 12-24：ZeroGPU 沒人用也不寫，不是壞掉
             found.append((f"用量過期:{who}", OWNER.get(who, "Claude"),
                           f"{who} 的用量檔 {age:.0f} 小時沒更新（{f}）；用量摘要與派工建議會偏舊。"))
     return found
