@@ -40,7 +40,7 @@ def _reply_stats(logs):
                 delays.append(((hs[i + 1][1] - t) % 1440, f"{t // 60:02d}:{t % 60:02d}"))
     if not delays:
         return unanswered, "無"
-    longest = "最長 %d 分（%s 那則）" % max(delays)
+    longest = "滿 3 分 %d 則，最長 %d 分（%s 那則）" % ((sum(d >= 3 for d, _ in delays),) + max(delays))   # 中位一直是 1，滿 3 分的卻從 12-19 的 2% 升到兩三成
     if len(delays) < 5:
         return unanswered, f"只有 {len(delays)} 則，太少不算中位；{longest}"
     return unanswered, f"{statistics.median(d for d, _ in delays):g}（{len(delays)} 則，{longest}）"
