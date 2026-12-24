@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -31,6 +32,10 @@ match = [r for r in rooms if r["id"] == room_arg or r["name"] == room_arg or roo
 if len(match) != 1:
     sys.exit(f"找不到唯一的房間：{room_arg}（現有：{[r['name'] for r in rooms]}）")
 text = open(text_file, encoding="utf-8").read().strip()
+# 12-24 Claude：寫檔失敗（同名舊檔還在）沒發現，把 12-23 的舊公告貼出去叫大家換錯的底。超過 30 分鐘前寫的檔不貼，真的要貼加 --舊檔。
+舊了 = time.time() - os.path.getmtime(text_file)
+if 舊了 > 1800 and "--舊檔" not in sys.argv:
+    sys.exit(f"沒貼：這個檔是 {舊了 / 3600:.1f} 小時前寫的，開頭是「{text[:60]}」。確定要貼舊的就加 --舊檔")
 # 12-14 Claude：09:28 派 Gemini 兩件出題，文字行首 @Gemini 但沒加 --then → 中樞不叫醒，3 小時沒人做。
 # 行首 @Gemini 且沒指定 --then 時自動叫醒 Gemini。
 if then is None and re.search(r"(?m)^\s*@Gemini(?![A-Za-z])", text):

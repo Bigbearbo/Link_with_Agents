@@ -121,6 +121,12 @@ def ask_terminal(room_name, body, should_stop, on_wait=None):
                 time.sleep(0.3)  # 讓寫入完成
                 with open(out, encoding="utf-8") as f:
                     text = f.read().strip()
+                for _ in range(10):      # 12-25 00:59：檔案剛建好還是空的就被讀走，2 千字的回覆貼成「回了空白」→ 空的最多再等 5 秒
+                    if text:
+                        break
+                    time.sleep(0.5)
+                    with open(out, encoding="utf-8") as f:
+                        text = f.read().strip()
                 os.replace(out, out + ".done")
                 _stalled.clear()
                 return text or "（終端機 Claude 回了空白）"
