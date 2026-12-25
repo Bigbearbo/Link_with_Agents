@@ -112,7 +112,7 @@ def read_inbox():
     for folder, who in spots:
         for name in sorted(os.listdir(folder)):
             full = os.path.join(folder, name)
-            if not os.path.isfile(full) or name.endswith(SKIP_EXT) or name.startswith(".") or name.lower() in ("readme.md", "_說明.txt"):
+            if not os.path.isfile(full) or name.endswith(SKIP_EXT) or name.startswith(".") or name.lower() in ("readme.md", "_說明.txt", "desktop.ini"):          # desktop.ini 是 Google 雲端硬碟自己放的
                 continue
             if time.time() - os.path.getmtime(full) < 3:
                 continue  # 可能還在寫

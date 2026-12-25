@@ -17,7 +17,7 @@ import os, re, sqlite3, time
 KIND = {"groq": ("次數", 5000), "google": ("次數", 12000), "cohere": ("次數", 8000), "nvidia": ("次數", 8000),
         "cloudflare": ("用量", 2500), "anthropic": ("用量", 3000), "openai": ("用量", 3000)}
 GLOSS = r"H:\Agent共用\簡寫白話.md"
-INDEX = r"H:\Agent共用\檢索\index.sqlite"
+INDEX = r"H:\Agent共用_本機資料\檢索\index.sqlite"
 WAIT = 240
 
 
