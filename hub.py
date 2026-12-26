@@ -206,6 +206,17 @@ def _is_handfill_cmd(text):
     w = rest.split()
     return bool(w) and w[0] in heads
 
+def _共用信箱():
+    """共用區的信箱（專案\\團隊系統\\信箱.py）。跟這裡的 信箱.py 同名不同支，用別的名字載入。"""
+    if "共用區信箱" not in sys.modules:
+        import importlib.util
+        規 = importlib.util.spec_from_file_location("共用區信箱", r"H:\Agent共用\專案\團隊系統\信箱.py")
+        模 = importlib.util.module_from_spec(規)
+        規.loader.exec_module(模)
+        sys.modules["共用區信箱"] = 模
+    return sys.modules["共用區信箱"]
+
+
 class Room:
     """一個獨立的討論房。"""
 
@@ -234,6 +245,7 @@ class Room:
         self.stop_flag = False
         self.hops = 0
         self.hops_t = 0.0       # 這一輪接力從什麼時候開始算
+        self.寄過的信 = []
 
     def dump(self):
         return {"name": self.name, "chats": self.chats, "transcript": self.transcript, "epoch": self.epoch,
@@ -1242,26 +1254,28 @@ class Room:
             self.request_approval(agent)
         self.auto_next(agent, (live["last"] or live["text"] or reply or ""))
 
-    def 接力轉群(self, agent, said, poster, called) -> bool:
-        """這個房間的接力滿了：那則轉到互相討論群繼續叫人，這裡只留一行（使用者 12-26 11:34「自動到另一個群嗎」）。
-        那個群的內容會給外面的免費模型讀，所以先過隱私篩；沒過就只指路，不附內容。"""
-        群 = self.hub.rooms.get(BOT_GROUP)
-        if 群 is None or 群 is self or self.solo:
-            return False
-        誰 = poster or agent.name
-        叫 = "、".join(a.name for a in called)
-        try:
-            import 隱私篩
-            可, 文, _ = 隱私篩.check(said)
-        except Exception as e:
-            log(f"[{self.name}] 接力轉群：隱私篩失敗，只指路：{type(e).__name__} {e}")
-            可, 文 = False, ""
-        if not 可:
-            文 = "\n".join(f"@{a.name} {誰} 在「{self.name}」點名你，內容不轉，請到那邊看最後幾則" for a in called)
-        群.add(誰, f"〔從「{self.name}」轉來，那邊接力滿了〕\n{文}", "轉貼")
-        self.notice(f"接力滿 {參數.get('AI點名接力上限')} 次，{誰} 叫 {叫} 的這則轉到「{群.name}」繼續。")
-        threading.Thread(target=群.auto_next, args=(None, 文, 誰), daemon=True).start()
-        return True
+    def 接力改寄信(self, agent, said, poster, called) -> list:
+        """這個房間的接力滿了：訊息照樣留在這裡，另外寫成信放進被點名那位的信箱（使用者 12-26 12:19「改成信類留言，這裡也顯示就行，收信的再自己管理喚醒頻率」）。
+        多久叫一次看各人 訂閱\\<名>.json 的「信箱」欄，不寫就是一般信 30 分。同一則同一位只寄一封。→ 寄給了誰"""
+        誰, 寄了 = poster or agent.name, []
+        for a in called:
+            鍵 = (誰, a.name, re.sub(r"\s+", "", said or "")[:400])
+            if 鍵 in self.寄過的信:
+                continue
+            try:
+                文 = said
+                if a.name in ("輝達", "DeepSeek"):          # 外面的模型：主討論是使用者的私人對話，先過隱私篩，沒過就只指路
+                    import 隱私篩
+                    可, 文, _ = 隱私篩.check(said)
+                    文 = 文 if 可 else f"{誰} 在「{self.name}」點名你，內容不外送，請到那邊看最後幾則"
+                _共用信箱().寄(誰, [a.name], f"「{self.name}」點名你：{re.sub(chr(10), ' ', 文)[:40]}", 文)
+            except Exception as e:
+                log(f"[{self.name}] 接力改寄信失敗（{誰}→{a.name}）：{type(e).__name__} {e}")
+                continue
+            self.寄過的信.append(鍵)
+            del self.寄過的信[:-200]
+            寄了.append(a.name)
+        return 寄了
 
     def auto_next(self, agent, said, poster=None):
         """自動輪流：這位說完，換另一位回應；有上限，也可以用【討論結束】提早結束。
@@ -1282,9 +1296,9 @@ class Room:
             if self.name == SHARED_ROOM_NAME and self.hops and time.time() - self.hops_t > 3600:
                 self.hops = 0       # 使用者很少在這個群講話，只等他歸零的話，滿了以後一直叫不醒人（使用者 12-26 11:34 問到才發現）→ 每小時歸零
             if self.hops >= 參數.get("AI點名接力上限"):
-                if not self.接力轉群(agent, said, poster, called):
-                    self.notice(f"AI 之間的接力已達上限（{參數.get('AI點名接力上限')} 次），"
-                                + ("最多一小時後再繼續。" if self.name == SHARED_ROOM_NAME else "等使用者下一則訊息再繼續。"))
+                寄了 = self.接力改寄信(agent, said, poster, called)
+                if 寄了:
+                    self.notice(f"接力滿 {參數.get('AI點名接力上限')} 次，這則改成信，放進 {'、'.join(寄了)} 的信箱。")
             else:
                 if not self.hops:
                     self.hops_t = time.time()
