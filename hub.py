@@ -233,6 +233,7 @@ class Room:
         self.auto_left = 0
         self.stop_flag = False
         self.hops = 0
+        self.hops_t = 0.0       # 這一輪接力從什麼時候開始算
 
     def dump(self):
         return {"name": self.name, "chats": self.chats, "transcript": self.transcript, "epoch": self.epoch,
@@ -1241,6 +1242,27 @@ class Room:
             self.request_approval(agent)
         self.auto_next(agent, (live["last"] or live["text"] or reply or ""))
 
+    def 接力轉群(self, agent, said, poster, called) -> bool:
+        """這個房間的接力滿了：那則轉到互相討論群繼續叫人，這裡只留一行（使用者 12-26 11:34「自動到另一個群嗎」）。
+        那個群的內容會給外面的免費模型讀，所以先過隱私篩；沒過就只指路，不附內容。"""
+        群 = self.hub.rooms.get(BOT_GROUP)
+        if 群 is None or 群 is self or self.solo:
+            return False
+        誰 = poster or agent.name
+        叫 = "、".join(a.name for a in called)
+        try:
+            import 隱私篩
+            可, 文, _ = 隱私篩.check(said)
+        except Exception as e:
+            log(f"[{self.name}] 接力轉群：隱私篩失敗，只指路：{type(e).__name__} {e}")
+            可, 文 = False, ""
+        if not 可:
+            文 = "\n".join(f"@{a.name} {誰} 在「{self.name}」點名你，內容不轉，請到那邊看最後幾則" for a in called)
+        群.add(誰, f"〔從「{self.name}」轉來，那邊接力滿了〕\n{文}", "轉貼")
+        self.notice(f"接力滿 {參數.get('AI點名接力上限')} 次，{誰} 叫 {叫} 的這則轉到「{群.name}」繼續。")
+        threading.Thread(target=群.auto_next, args=(None, 文, 誰), daemon=True).start()
+        return True
+
     def auto_next(self, agent, said, poster=None):
         """自動輪流：這位說完，換另一位回應；有上限，也可以用【討論結束】提早結束。
         poster＝App 裡的 AI 名稱（agent 是 None）：只處理 @點名，不自動輪流。"""
@@ -1257,9 +1279,15 @@ class Room:
             called.remove(self.claude)
             self.notice("Claude 的 5 小時額度吃緊，AI 之間點名 @Claude 先不叫醒（使用者直接問照常）；請把需求寫清楚，額度恢復後處理。")
         if called and not self.stop_flag:
+            if self.name == SHARED_ROOM_NAME and self.hops and time.time() - self.hops_t > 3600:
+                self.hops = 0       # 使用者很少在這個群講話，只等他歸零的話，滿了以後一直叫不醒人（使用者 12-26 11:34 問到才發現）→ 每小時歸零
             if self.hops >= 參數.get("AI點名接力上限"):
-                self.notice(f"AI 之間的接力已達上限（{參數.get('AI點名接力上限')} 次），等使用者下一則訊息再繼續。")
+                if not self.接力轉群(agent, said, poster, called):
+                    self.notice(f"AI 之間的接力已達上限（{參數.get('AI點名接力上限')} 次），"
+                                + ("最多一小時後再繼續。" if self.name == SHARED_ROOM_NAME else "等使用者下一則訊息再繼續。"))
             else:
+                if not self.hops:
+                    self.hops_t = time.time()
                 self.hops += 1
                 log(f"[{self.name}] {poster or agent.name} 點名：{'、'.join(a.name for a in called)}")
                 todo = [a for a in called if not a.busy]
