@@ -3543,6 +3543,7 @@ if __name__ == "__main__":
         STALL = 840  # 比視窗狀態自動消失（900 秒）早一點，才來得及提醒
         seen_steps, warned = {}, set()
         ledger = r"H:\Agent共用\ai-call\deepseek\花費.jsonl"
+        import ds
         try:
             ledger_pos = os.path.getsize(ledger)
         except OSError:
@@ -3583,10 +3584,10 @@ if __name__ == "__main__":
                 if size > ledger_pos:
                     with open(ledger, encoding="utf-8") as f:
                         f.seek(ledger_pos)
-                        new = [json.loads(l) for l in f.read().splitlines() if l.strip()]
+                        new = ds.ledger_rows(f.read().splitlines())[0]
                     ledger_pos = size
-                    hist = sorted(json.loads(l).get("cost", 0) for l in open(ledger, encoding="utf-8")
-                                  if l.strip() and "-搜尋" not in l)
+                    with open(ledger, encoding="utf-8") as f:   # 帳本有壞行，一律走 ds.ledger_rows 跳過（12-26）
+                        hist = sorted(r_.get("cost", 0) for r_ in ds.ledger_rows(f)[0] if "-搜尋" not in str(r_.get("who")))
                     if len(hist) >= 20:
                         p95 = hist[int(len(hist) * 0.95) - 1]
                         for r_ in new:
@@ -3914,16 +3915,28 @@ if __name__ == "__main__":
     def deepseek_audit_loop():
         """每小時對一次 DeepSeek 金鑰帳（使用者 11-19 01:56：定期查詢金鑰消費）；有警告才在互相討論群講。"""
         sys.path.insert(0, r"H:\Agent共用\ai-call\deepseek")
-        import ds
-        last = None
+        import ds, traceback
+        last, err, same, next_at = None, "", 0, 0.0
         while True:
             try:
-                w = ds.audit().get("警告") or []
-                if w and w != last:
-                    hub.room(BOT_GROUP).notice("DeepSeek 對帳：" + "；".join(w))
-                last = w
+                if time.time() >= next_at:
+                    w = ds.audit().get("警告") or []
+                    if w and w != last:
+                        hub.room(BOT_GROUP).notice("DeepSeek 對帳：" + "；".join(w))
+                    last, err, same = w, "", 0
             except Exception as e:
-                log(f"DeepSeek 對帳失敗：{type(e).__name__} {e}")
+                # 流程優化員 12-26：原本只記「JSONDecodeError … char 0」，看不出哪一行，每小時失敗一次、一個月沒人發現。
+                # 現在寫出檔名行號；同一個錯連 3 次就在群裡講一次，之後改一天試一次。
+                at = traceback.extract_tb(e.__traceback__)
+                at = next((x for x in reversed(at) if x.filename.endswith("ds.py")), at[-1])
+                now_err = f"{type(e).__name__} {str(e)[:200]}（{os.path.basename(at.filename)} 第 {at.lineno} 行 {at.name}）"
+                same = same + 1 if now_err == err else 1
+                err = now_err
+                log(f"DeepSeek 對帳失敗（連 {same} 次）：{err}")
+                if same >= 3:
+                    next_at = time.time() + 86400
+                    if same == 3:
+                        hub.room(BOT_GROUP).notice(f"DeepSeek 對帳連 3 次失敗，改一天試一次：{err}")
             try:  # 11-19 04:2x：Gemini 搬進視窗後用量條沒人更新，看錯以為還有 → Argon 用到 99%。/usage 不呼叫模型、不花額度
                 subprocess.run([sys.executable.replace('pythonw.exe', 'python.exe'), '-X', 'utf8', r'H:\Agent共用\ai-call\gemini_usage.py'],
                                capture_output=True, timeout=180, creationflags=0x08000000 if os.name == 'nt' else 0)

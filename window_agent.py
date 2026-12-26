@@ -179,11 +179,36 @@ def _attach_notes(name):
         return ""
 
 
+_REFUSED = {}   # 名字 → (連線檔的修改時間, 什麼時候被拒)
+CLOSED_TEXT = "視窗沒開（連線檔還在、埠沒人接），只留單"
+
+
+def window_closed(name):
+    """視窗關了、連線檔卻留著：那個埠沒人接，每叫一次白等 4 秒、還記成「叫不醒」（流程優化員 12-26）。
+    被拒一次後 10 分鐘內不再試；重開視窗會重寫連線檔，修改時間一變就馬上再試。"""
+    old = _REFUSED.get(name)
+    try:
+        return bool(old) and old[0] == os.path.getmtime(NOTIFY[name]) and time.time() - old[1] < 600
+    except (KeyError, OSError):
+        return False
+
+
+def _note_refused(name, e):
+    """這個錯是不是「埠沒人接」；是就記下來。"""
+    if not isinstance(getattr(e, "reason", e), ConnectionRefusedError):
+        return False
+    try:
+        _REFUSED[name] = (os.path.getmtime(NOTIFY[name]), time.time())
+    except (KeyError, OSError):
+        pass
+    return True
+
+
 def opencode_busy(name):
     """OpenCode 視窗現在有沒有在跑（/session/status 有非 idle 的 session）。沒開視窗回 None。"""
     import base64, json, urllib.request
     f = NOTIFY.get(name)
-    if not f or not os.path.exists(f):
+    if not f or not os.path.exists(f) or window_closed(name):
         return None
     try:
         c = json.load(open(f, encoding="utf-8"))
@@ -192,7 +217,8 @@ def opencode_busy(name):
         st = json.loads(urllib.request.urlopen(r, timeout=3).read())
         vals = st.values() if isinstance(st, dict) else st
         return any(isinstance(v, dict) and v.get("type") not in (None, "idle") for v in vals)
-    except Exception:
+    except Exception as e:
+        _note_refused(name, e)
         return None
 
 
@@ -259,6 +285,8 @@ def nudge(name, room_id, again=False, custom=None):
     if not f or not os.path.exists(f):
         return "沒有開視窗或不支援，只留單"
     LAST_ROOM[name] = room_id
+    if window_closed(name):
+        return CLOSED_TEXT
     try:
         c = json.load(open(f, encoding="utf-8"))
         auth = "Basic " + base64.b64encode(f"opencode:{c['password']}".encode()).decode()
@@ -272,4 +300,6 @@ def nudge(name, room_id, again=False, custom=None):
             urllib.request.urlopen(r, timeout=5).read()
         return "已送進視窗"
     except Exception as e:
-        return f"叫不醒（{type(e).__name__}），只留單"
+        if _note_refused(name, e):
+            return CLOSED_TEXT
+        return f"叫不醒（{type(e).__name__}：{str(getattr(e, 'reason', e))[:80]}），只留單"

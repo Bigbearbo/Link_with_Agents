@@ -111,6 +111,13 @@ def metrics(day):
     try:
         wake = [l for l in open(os.path.join(HERE, "logs", "叫醒.log"), encoding="utf-8") if l.startswith(md)]
         m["叫醒失敗"] = sum(1 for l in wake if "叫不醒" in l or "不再自動叫" in l)   # Gemini「沒有開視窗或不支援，只留單」是設計如此，不算
+        # 流程優化員 12-26：輝達的 OpenCode 視窗沒開、連線檔留著，12-26 的「叫醒失敗」全是這個 → 和真的叫不動分開報
+        closed = {}
+        for l in wake:
+            if "視窗沒開" in l:
+                who = (l.split() + ["?"] * 3)[2]
+                closed[who] = closed.get(who, 0) + 1
+        m["視窗沒開、只留單"] = "、".join(f"{k} {v} 次" for k, v in closed.items()) or 0
     except OSError:
         m["叫醒失敗"] = 0
     # 終端機心跳斷超過 2 分（流程優化員 11-28：07:41 --continue 重開後心跳綁舊 pid，斷 14 分沒人發現）
