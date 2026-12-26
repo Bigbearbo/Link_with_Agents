@@ -1255,10 +1255,13 @@ class Room:
         self.auto_next(agent, (live["last"] or live["text"] or reply or ""))
 
     def 接力改寄信(self, agent, said, poster, called) -> list:
-        """這個房間的接力滿了：訊息照樣留在這裡，另外寫成信放進被點名那位的信箱（使用者 12-26 12:19「改成信類留言，這裡也顯示就行，收信的再自己管理喚醒頻率」）。
+        """AI 點名 AI：訊息照樣留在這裡，另外寫成信放進被點名那位的信箱（使用者 12-26 12:19「改成信類留言，這裡也顯示就行，收信的再自己管理喚醒頻率」）。
         多久叫一次看各人 訂閱\\<名>.json 的「信箱」欄，不寫就是一般信 30 分。同一則同一位只寄一封。→ 寄給了誰"""
         誰, 寄了 = poster or agent.name, []
+        輪 = getattr(self, "turn", None) or {"st": {}}
         for a in called:
+            if 輪["st"].get(a.name, "講完") not in ("講完", "跳過"):          # 使用者這一輪本來就排到他（「請 @Gemini 接棒」），不用再寄
+                continue
             鍵 = (誰, a.name, re.sub(r"\s+", "", said or "")[:400])
             if 鍵 in self.寄過的信:
                 continue
@@ -1295,10 +1298,10 @@ class Room:
         if called and not self.stop_flag:
             if self.name == SHARED_ROOM_NAME and self.hops and time.time() - self.hops_t > 3600:
                 self.hops = 0       # 使用者很少在這個群講話，只等他歸零的話，滿了以後一直叫不醒人（使用者 12-26 11:34 問到才發現）→ 每小時歸零
-            if self.hops >= 參數.get("AI點名接力上限"):
+            if self.id == "main" or self.hops >= 參數.get("AI點名接力上限"):          # 主討論：AI 互相點名一律寄信，不直接叫醒；互相討論群：滿了才寄
                 寄了 = self.接力改寄信(agent, said, poster, called)
                 if 寄了:
-                    self.notice(f"接力滿 {參數.get('AI點名接力上限')} 次，這則改成信，放進 {'、'.join(寄了)} 的信箱。")
+                    self.notice(f"✉ 已寄信給 {'、'.join(寄了)}")
             else:
                 if not self.hops:
                     self.hops_t = time.time()
