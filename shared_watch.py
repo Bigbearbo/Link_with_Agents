@@ -482,12 +482,21 @@ def brief(added, changed):
 
 
 REPORT_DIRS = ("視窗AI(APP)用", "報告", "GPT報告", "SLE_NN_Research_Exchange", "Gemini", "DeepSeek", "交接", "研究想法庫")
+SEALED_WORDS = ("封存", "不給作者", "只給opus12", "盲測", "盲驗", "留考", "保留尺", "勿看")          # 考題：簡介會抄檔案開頭，一貼就漏題（12-26 一早到現在漏了 7 個檔），整個不當報告貼
+
+
+def is_sealed(rel):
+    return any(w in rel for w in SEALED_WORDS)
+
+
 REPORT_WORDS = ("報告", "REPORT", "RESULT", "回報", "結論", "交件", "回執", "研究觀察", "交接")
 
 
 def is_report(rel):
     """新檔算不算「報告」：放在約好的報告區，或檔名有報告類字眼；只看 .md／.txt。"""
     r = rel.replace("\\", "/")
+    if is_sealed(r):
+        return False
     if r.startswith("視窗AI(APP)用/") and r.lower().endswith(".zip"):   # 視窗 App 的 AI（Pro）常交壓縮包
         return True
     if not r.lower().endswith((".md", ".txt")) or "/_" in r or r.split("/")[-1].startswith("_"):
