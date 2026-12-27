@@ -426,11 +426,21 @@ def _line_idle():
     return out
 
 
+def _stale_pages():
+    """白板過期:<頁>：開工要看的頁內容沒人查、版本跟網頁不同、舊頁沒掛牌（使用者 12-28 07:19）。規則在 專案/團隊系統/狀態頁.py。"""
+    import importlib.util
+    規 = importlib.util.spec_from_file_location("狀態頁", r"H:\Agent共用\專案\團隊系統\狀態頁.py")
+    頁 = importlib.util.module_from_spec(規)
+    規.loader.exec_module(頁)
+    們 = 頁.查()
+    return [("白板過期:開工頁", "Claude", "；".join(們[:4]) + "。改好內容、把「內容查過」的日期改成今天")] if 們 else []
+
+
 def detect():
     lines = _recent_log_lines()
     return (_usage_stale() + usage_activity.detect() + _call_failures(lines) + _permission_stuck(lines) + _summary_fail(lines)
             + _resident_missing() + _stalled_tickets() + _long_working() + _duplicate_procs() + _codex_quota_stop()
-            + _intent_drift() + _line_idle() + _disk_low())
+            + _intent_drift() + _line_idle() + _disk_low() + _stale_pages())
 
 
 def check():
