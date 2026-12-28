@@ -3,7 +3,7 @@ r"""權限逾時自動拒絕（使用者 11-21 08:57：「我不在電腦前的�
 規則（只做「拒絕」，絕不替使用者按允許）：
 - 輝達 OpenCode 有權限請求等超過 30 分鐘，**而且使用者不在電腦前**（使用者電腦狀態：當下勾選不用電腦或本機閒置 ≥ 30 分鐘；活躍、遊戲模式或無可靠訊號時不動），
   → 用 OpenCode 的 /permission/<id>/reply 回 reject，並附一句話給輝達（模型看得到）：改做別的待辦，或到互相討論群請 Claude／Codex 代辦。
-- 在互相討論群丟一則通知（inbox 單），使用者回來看得到發生過什麼。
+- 放進 Claude 的推送佇列（走訂閱推送，12-28 起不貼群組），使用者回來看得到發生過什麼。
 - 使用者在電腦前時不動，照舊等使用者按。
 中樞每 10 分鐘呼叫 tick()（掛在 資料夾入口.write，不改 hub.py）。
 """
@@ -73,10 +73,8 @@ def tick(name="輝達"):
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     json.dump(st, open(STATE, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     for msg in out:
-        d = r"H:\Agent共用\inbox"
-        fn = time.strftime("%m%d-%H%M%S-權限逾時.txt")
-        open(os.path.join(d, fn + ".tmp"), "w", encoding="utf-8").write(f"from: 系統權限\nto: none\nroom: 互相討論\n---\n{msg}\n")
-        os.replace(os.path.join(d, fn + ".tmp"), os.path.join(d, fn))
+        from 資源推播 import 推送
+        推送(("Claude",), "權限逾時", "一般", "權限逾時:" + msg[:60], msg)
     return out
 
 

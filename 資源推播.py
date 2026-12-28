@@ -132,8 +132,18 @@ def check():
     return msg
 
 
+def 推送(誰們, 來源, 急, 鍵, 說):
+    """放進 提醒.py 的佇列；多急、多久推由各人 訂閱\\<誰>.json 決定，同鍵只留最新一則。"""
+    import sys
+    if (夾 := r"H:\Agent共用\專案\團隊系統") not in sys.path:
+        sys.path.append(夾)
+    import 提醒
+    for 誰 in 誰們:
+        提醒.enqueue(誰, 來源, 急, 鍵, 說, 0, 來源)
+
+
 def tick():
-    """中樞每 10 分鐘呼叫（掛在 資料夾入口.write 後面，不改 hub.py）：資源快照太舊就先補一筆，狀態變了就丟一張 inbox 單，中樞貼到互相討論群。"""
+    """中樞每 10 分鐘呼叫（掛在 資料夾入口.write 後面，不改 hub.py）：資源快照太舊就先補一筆，狀態變了就放進每位 AI 的推送佇列（使用者 12-28「通知都可以走訂閱推送系統」；以前貼互相討論群）。"""
     r = _read(LATEST, {})
     if time.time() - r.get("at", 0) > 15 * 60:
         try:
@@ -143,11 +153,7 @@ def tick():
             pass
     msg = check()
     if msg:
-        d = r"H:\Agent共用\inbox"
-        name = time.strftime("%m%d-%H%M%S-資源推播.txt")
-        tmp = os.path.join(d, name + ".tmp")
-        open(tmp, "w", encoding="utf-8").write(f"from: 系統資源\nto: none\nroom: 互相討論\n---\n{msg}\n")
-        os.replace(tmp, os.path.join(d, name))
+        推送(("Claude", "Codex", "電腦Codex", "Gemini"), "資源推播", "急" if msg.startswith("🔴") else "低", "資源推播", msg)
     return msg
 
 
