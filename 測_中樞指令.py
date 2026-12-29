@@ -164,5 +164,16 @@ class 信箱檔(unittest.TestCase):
         self.assertIn("哈囉", 信箱.列表文字("gemini"))
 
 
+class 雙斜線不是指令(unittest.TestCase):          # 使用者 12-29 13:13：註解很常寫在最前面，以前整段被當成不認得的指令丟掉
+    def test_註解(self):
+        for 字 in ("// 122818 136對28錯", "//stop", "//gpt 61對", " // claude 看一下"):
+            self.assertEqual(P.解析指令(字), ("", ""))
+            self.assertIsNone(P.解析寄信(字))
+
+    def test_單斜線照舊(self):
+        self.assertEqual(P.解析指令("/stop")[0], "/stop")
+        self.assertEqual(P.解析指令("/停")[0], "/stop")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

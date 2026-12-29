@@ -32,7 +32,7 @@ def 解析指令(text):
     """回傳 (canon 指令字如 "/stop"、參數)；不是斜線指令回 ("", "")；認不得的回 ("/原字", 參數)。
     參數已去頭尾空白（含換行）。"""
     t = (text or "").strip()
-    if not t.startswith("/"):
+    if not t.startswith("/") or t.startswith("//"):          # // 是註解，常寫在最前面，不是指令（使用者 12-29 13:13）
         return "", ""
     body = t[1:]
     m = re.match(r"[A-Za-z]+", body)

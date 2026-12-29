@@ -1713,7 +1713,7 @@ class Hub:
             return  # 只聽主人
         mention = f"@{self.username}"
         first = re.split(r"\s", text, 1)[0]   # 12-18：空白或換行都算指令結尾（原本只認空格，/note 換行正文會被當成別的 bot）
-        if first.startswith("/") and "@" in first and not first.lower().endswith(mention.lower()):
+        if first.startswith("/") and not first.startswith("//") and "@" in first and not first.lower().endswith(mention.lower()):
             return  # 給別的 bot 的指令
         try:
             import pc_presence
@@ -1799,7 +1799,8 @@ class Hub:
         elif word in ("/help", "/start"):
             self.bot.send(cid, TG_HELP)
         elif word:
-            self.bot.send(cid, "⚙️ 不認得的指令。\n\n" + TG_HELP)
+            room.user_says(text, "Telegram")          # 以前只回「不認得」就把整段丟了，使用者的話沒進紀錄（使用者 12-29 13:13）
+            self.bot.send(cid, f"⚙️ 沒有 {word[:20]} 這個指令，整段當成一般訊息送出了。指令表：/help")
         else:
             room.user_says(text, "Telegram")
 
