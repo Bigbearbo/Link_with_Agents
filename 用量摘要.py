@@ -45,24 +45,38 @@ def _advice(used, speed, state):
 
 
 
-def _codex_plan(used, 誰="Codex"):
-    """使用者 11-22 22:30：Codex 規劃搭重置券用完週額度時別寫超速，改跟 <誰>-配速.json 的目標線比（12-22 起 Claude 也有；計畫沒開始或已結束不用）。回 (狀態, 說明) 或 None。"""
-    import datetime as _dt, time as _t
+def 狀態(w):
+    """一個時間窗的狀態：超過標準線＋剩餘 20% 才算超速（使用者 11-23 06:25）。網頁和這張表都問這裡（#454 一份事實、多種輸出）。"""
+    from quota_windows import pace_state
+    try:
+        return (pace_state(float(w["used"]), float(w["elapsed"])) if w.get("elapsed") is not None else None) or w.get("state") or ""
+    except (KeyError, TypeError, ValueError):
+        return w.get("state") or ""
+
+
+def 配速(誰, used):
+    """使用者 11-22 22:30：規劃搭重置券用完週額度時別寫超速，改跟 <誰>-配速.json 的目標線比（12-22 起 Claude 也有）。
+    → {目標, 標籤, 狀態, 說}；沒有計畫、還沒開始、已結束 → None。網頁和這張表都問這裡（#454）。"""
+    import datetime as _dt
     try:
         p = json.load(open(rf"H:\Agent共用\{誰.lower()}-配速.json", encoding="utf-8"))
-        goal = (_t.time() - _dt.datetime.fromisoformat(p["開始"]).timestamp()) / (float(p["天數"]) * 86400) * 100
-        if 誰 != "Codex" and not 0 <= goal < 100:
-            return None
-        goal = max(0.0, min(100.0, goal))
+        goal = (time.time() - _dt.datetime.fromisoformat(p["開始"]).timestamp()) / (float(p["天數"]) * 86400) * 100
     except (OSError, ValueError, KeyError):
         return None
-    if used is None:
+    if used is None or 誰 == "Claude" and not 0 <= goal < 100:
         return None
-    lab = p.get("標籤") or "配速目標"
+    goal = max(0.0, min(100.0, goal))
+    出 = {"目標": round(goal, 1), "標籤": p.get("標籤") or "目標", "狀態": None, "說": None}
+    if goal >= 100 and used >= 100:
+        return 出
     if used > goal + 5:
-        return "超過計畫", f"比「{lab}」快：目前 {used:.0f}%／目標 {goal:.0f}%"
-    st = "照計畫" if used >= goal - 10 else "落後計畫"
-    return st, f"照「{lab}」配速（搭重置券），目前 {used:.0f}%／目標 {goal:.0f}%" + ("，落後，可以多派工給 {誰}".format(誰=誰) if st == "落後計畫" else "")
+        出.update(狀態="超過計畫", 說=f"比「{出['標籤']}」配速快：目前 {used:.0f}%／目標 {goal:.0f}%")
+    else:
+        慢 = used < goal - 10
+        出.update(狀態="落後計畫" if 慢 else "照計畫",
+                  說=f"照「{出['標籤']}」配速，目前 {used:.0f}%／目標 {goal:.0f}%" + (f"，落後，可以多派工給 {誰}" if 慢 else ""))
+    return 出
+
 
 def rows():
     out = []
@@ -70,25 +84,25 @@ def rows():
     if c:
         for k in ("five_hour", "seven_day"):
             w = c.get(k) or {}
-            cp = _codex_plan(w.get("used"), "Claude") if k == "seven_day" else None
-            out.append(("Claude", w.get("label", k), w.get("used"), w.get("speed"), (cp[0] if cp else None) or w.get("state"), w.get("resets"), c.get("更新")))
+            cp = 配速("Claude", w.get("used")) if k == "seven_day" else None
+            out.append(("Claude", w.get("label", k), w.get("used"), w.get("speed"), (cp and cp["狀態"]) or 狀態(w), w.get("resets"), c.get("更新")))
     x = _load("codex")
     if x:
         w = x.get("seven_day") or {}
-        cp = _codex_plan(w.get("used"))
-        out.append(("Codex", "7天", w.get("used"), w.get("speed"), (cp[0] if cp else None) or w.get("state") or x.get("判斷"), w.get("resets"), x.get("更新")))
+        cp = 配速("Codex", w.get("used"))
+        out.append(("Codex", "7天", w.get("used"), w.get("speed"), (cp and cp["狀態"]) or 狀態(w) or x.get("判斷"), w.get("resets"), x.get("更新")))
     g = _load("gemini")
     if g:
         for k in ("five_hour", "seven_day"):
             w = g.get(k) or {}
-            out.append(("Gemini", w.get("label", k), w.get("used"), w.get("speed"), w.get("state"), w.get("resets"), g.get("更新")))
+            out.append(("Gemini", w.get("label", k), w.get("used"), w.get("speed"), 狀態(w), w.get("resets"), g.get("更新")))
         # Gemini 提案 003（12-01，主 agent 12-08 審過實作）：agy 內「Claude and GPT models」副桶另列，
         # 主 Claude 滿額時看得到 agy 還有 Claude／GPT 配額可用
         for 組, 窗們 in (g.get("其他組") or {}).items():
             for k in ("5h", "weekly"):
                 w = (窗們 or {}).get(k) or {}
                 if w:
-                    out.append((f"agy({組})", w.get("label", k), w.get("used"), w.get("speed"), w.get("state"), w.get("resets"), g.get("更新")))
+                    out.append((f"agy({組})", w.get("label", k), w.get("used"), w.get("speed"), 狀態(w), w.get("resets"), g.get("更新")))
     from quota_windows import nvidia_window
 
     quota = account_daily_quota()
@@ -169,8 +183,8 @@ def ai_text():
         L += ["", f"- Gemini 補充：{g['判斷']}"]
     x = _load("codex")
     if x and x.get("判斷"):
-        cp = _codex_plan((x.get("seven_day") or {}).get("used"))
-        L.append(f"- Codex 補充：{cp[1] if cp else x['判斷']}（Codex 額度保護見 中樞參數.md）")
+        cp = 配速("Codex", (x.get("seven_day") or {}).get("used"))
+        L.append(f"- Codex 補充：{(cp and cp['說']) or x['判斷']}（Codex 額度保護見 中樞參數.md）")
     f = _load("免費池")
     if f:
         sv = f.get("服務", {})

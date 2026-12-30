@@ -2514,16 +2514,10 @@ def _usage_window(w, label=None):
     empty = str(w.get("empty_at") or "")
     if "T" in empty:
         empty = empty[5:16].replace("T", " ")
-    state = w.get("state") or ""
-    try:   # 使用者 11-23 06:25：超過標準線＋剩餘比例 20% 才算超速，各家檔案自己的判斷一律照這條重算
-        from quota_windows import pace_state
-        st = pace_state(float(w["used"]), float(w["elapsed"])) if w.get("elapsed") is not None else None
-        if st:
-            state = st
-            if st != "超速":
-                empty = ""
-    except (ValueError, TypeError, ImportError):
-        pass
+    import 用量摘要   # #454：狀態只算一次，跟給 AI 看的表同一支
+    state = 用量摘要.狀態(w)
+    if state != "超速":
+        empty = ""
     return {"label": label or w.get("label"), "used": float(w["used"]), "elapsed": w.get("elapsed"),
             "state": state, "resets": resets, "empty_at": empty}
 
@@ -2541,29 +2535,15 @@ def usage_summary():
             out.append({"name": name, "missing": True})
             continue
         wins = [x for x in (_usage_window(d.get("five_hour"), "5小時"), _usage_window(d.get("seven_day"), "7天")) if x]
-        if name in ("Codex", "Claude"):   # Claude 12-22 起也有配速檔（沒開始／已結束就照原本時間線）；Codex 23:35：本輪「四天用滿」目標線，跟七天時間線分開標
-            try:
-                import datetime as _dt
-                plan = json.load(open(rf"H:\Agent共用\{name.lower()}-配速.json", encoding="utf-8"))
-                t0 = _dt.datetime.fromisoformat(plan["開始"]).timestamp()
-                if name == "Claude" and not 0 <= time.time() - t0 < float(plan["天數"]) * 86400:
-                    raise ValueError("配速計畫沒在進行")
-                goal = max(0.0, min(100.0, (time.time() - t0) / (float(plan["天數"]) * 86400) * 100))
-                for w in wins:
-                    if w["label"] == "7天":
-                        w["goal"], w["goal_label"] = round(goal, 1), plan.get("標籤") or "目標"
-                        # 使用者 11-22 22:30：規劃用重置券時別寫超速，改跟配速目標比，落後就多派工給 Codex
-                        if goal < 100 or w["used"] < 100:
-                            if w["used"] <= goal + 5:
-                                w["state"], w["empty_at"] = ("照計畫" if w["used"] >= goal - 10 else "落後計畫"), ""
-                                plan_note = (f"照「{w['goal_label']}」配速（搭重置券），目前 {w['used']:.0f}%／目標 {goal:.0f}%"
-                                             + (f"，落後，可以多派工給 {name}" if w["used"] < goal - 10 else ""))
-                            else:
-                                w["state"] = "超過計畫"
-                                plan_note = f"比「{w['goal_label']}」配速快：目前 {w['used']:.0f}%／目標 {goal:.0f}%"
-                            d = dict(d, 判斷=plan_note)
-            except (OSError, ValueError, KeyError):
-                pass
+        if name in ("Codex", "Claude"):   # 配速目標線跟七天時間線分開；怎麼算只寫在 用量摘要.配速（#454）
+            import 用量摘要
+            for w in wins:
+                if w["label"] == "7天" and (計 := 用量摘要.配速(name, w["used"])):
+                    w["goal"], w["goal_label"] = 計["目標"], 計["標籤"]
+                    if 計["狀態"]:
+                        w["state"], d = 計["狀態"], dict(d, 判斷=計["說"])
+                        if 計["狀態"] != "超過計畫":
+                            w["empty_at"] = ""
         if name == "Gemini":
             argon = ((d.get("其他組") or {}).get("Gemini 4 Argon") or {})
             for v in argon.values():
