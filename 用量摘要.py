@@ -60,8 +60,11 @@ def 配速(誰, used):
     import datetime as _dt
     try:
         p = json.load(open(rf"H:\Agent共用\{誰.lower()}-配速.json", encoding="utf-8"))
-        goal = (time.time() - _dt.datetime.fromisoformat(p["開始"]).timestamp()) / (float(p["天數"]) * 86400) * 100
-    except (OSError, ValueError, KeyError):
+        開 = _dt.datetime.fromisoformat(p["開始"]).timestamp()
+        if p.get("跟著重置"):   # 正常一週一輪：重置了就從新的一週算起，不必每週改檔（12-30 Codex 重置後還跟上週比，誤報落後）
+            開 = _dt.datetime.fromisoformat((_load(誰.lower()) or {})["seven_day"]["resets"]).timestamp() - float(p["天數"]) * 86400
+        goal = (time.time() - 開) / (float(p["天數"]) * 86400) * 100
+    except (OSError, ValueError, KeyError, TypeError):
         return None
     if used is None or 誰 == "Claude" and not 0 <= goal < 100:
         return None
