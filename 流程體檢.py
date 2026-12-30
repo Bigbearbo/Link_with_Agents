@@ -179,6 +179,16 @@ def run(day=None):
     return p, m, pick
 
 
+def 要修的(m):
+    """有問題的指標名。0 沒事；使用者發言是好事；回覆延遲中位 5 分內正常（12-31 那天 1.5 分也用急件叫醒人）"""
+    def 有事(k, v):
+        if v in (0, "0／0") or k == "使用者發言":
+            return False
+        頭 = re.match(r"\d+(?:\.\d+)?", str(v))
+        return not ("延遲中位" in k and 頭 and float(頭[0]) <= 5)
+    return [k for k, v in m.items() if 有事(k, v)]
+
+
 def daily(hub):
     """hub 每小時呼叫：07 點後、今天還沒跑過就跑一次，摘要貼互相討論群。"""
     day = time.strftime("%Y-%m-%d")
@@ -186,7 +196,7 @@ def daily(hub):
         return
     p, m, pick = run(day)
     room = hub.rooms.get(BOT_GROUP)
-    if room:
+    if room and 要修的(m):          # 都正常就只存檔，不叫醒人
         nz = "、".join(f"{k} {v}" for k, v in m.items() if v not in (0, "0／0") and k != "使用者發言")
         room.notice(f"🩺 今日流程體檢：{nz or '各項都是 0'}\n{pick[:600]}\n全文 {p}。\n"
                     "@Claude 請叫「流程優化員」子代理（.claude\\agents\\flow-optimizer.md）處理：權限內可還原的直接修＋記自決紀錄，"
