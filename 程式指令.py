@@ -408,6 +408,8 @@ def AI問(誰, text, 來源=""):
     出, k = AI回覆夾 / f"{誰}_{time.strftime('%m%d_%H%M%S')}.txt", 1
     while True:          # 同一秒兩筆：第二筆叫 _2，不蓋掉前一筆（Dot 01-01）
         try:
+            if 出.exists():          # 前一筆同一秒就寫完了
+                raise FileExistsError
             出.with_suffix(".佔位").open("x").close()
             break
         except FileExistsError:
