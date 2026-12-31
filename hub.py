@@ -25,6 +25,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import sys as _s; _s.path.append(r"H:\Agent共用\專案\團隊系統"); import 月日          # 帳上只寫月日的時間，是哪一年的問它
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import agents as rt  # noqa: E402
@@ -700,7 +701,7 @@ class Room:
             text = f"（只問 {names[target]}）{text}"
         last_user = next((m for m in reversed(self.transcript) if m.get("who") == "使用者"), None)
         try:  # 使用者 09:47：很久沒說話就介紹一下目前誰會回；連續講話就不用
-            gap = time.time() - time.mktime(time.strptime(time.strftime("%Y-") + last_user["time"], "%Y-%m-%d %H:%M"))
+            gap = time.time() - (月日).秒(last_user["time"])
         except (TypeError, KeyError, ValueError):
             gap = 1e9
         self.add("使用者", text, src)
@@ -3825,7 +3826,7 @@ if __name__ == "__main__":
                     if m.get("who") == "系統":
                         continue
                     try:
-                        ts = time.mktime(time.strptime(time.strftime("%Y-") + m.get("time", ""), "%Y-%m-%d %H:%M"))
+                        ts = (月日).秒(m.get("time", "")) or 0
                     except ValueError:
                         continue
                     if ts >= cut:

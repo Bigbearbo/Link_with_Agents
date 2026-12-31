@@ -14,6 +14,7 @@ import json, os, re, sys, time
 from 群組id import BOT_GROUP  # 12-21：房 id 不寫死（公開 GitHub）
 
 
+import sys as _s; _s.path.append(r"H:\Agent共用\專案\團隊系統"); import 月日          # 帳上只寫月日的時間，是哪一年的問它
 def _P(名, 預設):
     """讀團隊參數（共用區 團隊參數.json）；載入失敗就用原值，不能讓中樞因此壞掉。"""
     try:
@@ -350,7 +351,6 @@ def patrol():
         import re as _re, statistics as _st
         from datetime import datetime as _D
         todo = json.load(open(os.path.join(SHARED, "待辦", "待辦.json"), encoding="utf-8"))
-        yr = time.strftime("%Y-")
         hrs, inter, solo = [], [], []
         for t in todo:
             recs = [str(r.get("內容", r) if isinstance(r, dict) else r) for r in (t.get("紀錄") or [])]
@@ -358,7 +358,7 @@ def patrol():
             done = [x for x in recs if _re.match(r"\d\d-\d\d \d\d:\d\d 完", x)]
             if t.get("狀態") == "完成" and done and t.get("建立"):
                 solo.append(inter[-1] == 0)
-                hrs.append((_D.strptime(yr + done[-1][:11], "%Y-%m-%d %H:%M") - _D.strptime(yr + t["建立"][:11], "%Y-%m-%d %H:%M")).total_seconds() / 3600)
+                hrs.append((月日.秒(done[-1][:11]) - 月日.秒(t["建立"][:11])) / 3600)
         lines.append(f"- 待辦 {len(todo)} 項、完成 {len(hrs)}；建立→完成中位數 {(_st.median(hrs) if hrs else 0):.1f} 小時；平均每項使用者介入 {(sum(inter) / max(1, len(inter))):.1f} 次；完成的裡 AI 自己跑完 {sum(solo)} 項、你出過手 {len(solo) - sum(solo)} 項")
     except Exception as e:
         lines.append(f"- 算不出來（{type(e).__name__}）")

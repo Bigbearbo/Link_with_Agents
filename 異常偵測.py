@@ -23,6 +23,7 @@ import time
 import usage_activity
 
 
+import sys as _s; _s.path.append(r"H:\Agent共用\專案\團隊系統"); import 月日          # 帳上只寫月日的時間，是哪一年的問它
 def _P(名, 預設):
     """讀團隊參數（共用區 團隊參數.json）；載入失敗就用原值，不能讓中樞因此壞掉。"""
     try:
@@ -166,11 +167,9 @@ def _stalled_tickets():
             continue
         last = str(rec[-1])[:11] if rec else str(t.get("建立", ""))[:11]
         try:
-            lt = time.mktime(time.strptime(time.strftime("%Y-") + last, "%Y-%m-%d %H:%M"))
-        except ValueError:
+            lt = float((月日).秒(last))
+        except TypeError:
             continue
-        if lt > now + 86400:   # 跨年：MM-DD 比今天晚很多就是去年
-            lt = time.mktime(time.strptime(str(int(time.strftime("%Y")) - 1) + "-" + last, "%Y-%m-%d %H:%M"))
         h = (now - lt) / 3600
         # 使用者 11-23 12:2x：「領了 2 小時沒做出成果就找你回報抉擇，可以合作或再拆分」——最後一筆是「領」、之後沒有做／完
         if rec and str(rec[-1])[12:14].startswith("領") and h >= _P("領單無成果小時", 2) and t.get("狀態") == "進行中":

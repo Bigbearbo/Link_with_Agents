@@ -14,6 +14,7 @@ import sys
 import time
 
 
+import sys as _s; _s.path.append(r"H:\Agent共用\專案\團隊系統"); import 月日          # 帳上只寫月日的時間，是哪一年的問它
 def _P(名, 預設):
     """讀團隊參數（共用區 團隊參數.json）；載入失敗就用原值，不能讓中樞因此壞掉。"""
     try:
@@ -174,7 +175,7 @@ def collect(hub):
             r = row(f"{owner} {name}")
             # 規則衝突檢查 S4：忘了「完」會永遠掛著 → 開始或上次進度超過 6 小時標「忘了完？」
             last = s.get("更新") or s.get("開始") or ""
-            stale = bool(last) and last < time.strftime("%m-%d %H:%M", time.localtime(now - _P("子代理忘了完小時", 6) * 3600))
+            stale = bool(last) and (月日.秒(last) or now) < now - _P("子代理忘了完小時", 6) * 3600
             r.update(kind=f"{owner} 的子代理", state="忘了完？" if stale else "工作中",
                      doing=(s.get("進度") or s.get("任務") or "")[:80])
             if s.get("單"):
@@ -205,8 +206,8 @@ def collect(hub):
             r["state"] = "有單待接"
     for r in rows.values():
         if r["state"] != "工作中" and r["tickets"]:
-            last = max((t["last"] for t in r["tickets"] if t["last"]), default="")
-            if last and last < time.strftime("%m-%d %H:%M", time.localtime(now - _P("工單卡住小時", 6) * 3600)):
+            last = max((t["last"] for t in r["tickets"] if t["last"]), default="", key=lambda x: 月日.秒(x) or 0)
+            if last and (月日.秒(last) or now) < now - _P("工單卡住小時", 6) * 3600:
                 r["state"] = "卡住？"   # 進行中的單超過 6 小時沒紀錄
     order = {"工作中": 0, "卡住？": 1, "忘了完？": 1, "有單待接": 2, "閒置": 3}
     v = {"time": time.strftime("%H:%M:%S"), "rows": sorted(rows.values(), key=lambda r: (order.get(r["state"], 9), r["kind"] != "AI", r["who"]))}
