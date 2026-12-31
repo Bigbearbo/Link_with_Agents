@@ -225,6 +225,30 @@ def _一段(題, 答, 拒, 過程):
 事實表逾時 = 300
 
 
+def _整理答(r):
+    """解題結果 → (答, 為什麼沒答, 過程)"""
+    答 = r.get("答") if r.get("判") == "答" else None
+    過程 = [f"路：事實表 · {r.get('來源') or '—'}"] + [x for x in str(r.get("表") or "").splitlines() if x.strip()]
+    return None if 答 is None else str(答), None if 答 is not None else str(r.get("因") or "沒有讀出答案"), 過程
+
+
+def _問常駐(題們):
+    """電腦上常駐的那一個開著、而且是公告的底，就直接問它（不用每次重新載入 1 GB）；不是就空手回去，照舊自己跑。"""
+    try:
+        夾 = r"H:\Agent共用\專案\團隊系統"
+        if 夾 not in sys.path:
+            sys.path.append(夾)
+        import 常駐解題
+        d = 常駐解題.狀態()
+        底 = subprocess.run(["git", "-C", str(最新樹), "log", "-1", "--format=%h"], capture_output=True, timeout=20,
+                           creationflags=0x08000000 if os.name == "nt" else 0).stdout.decode("utf-8", "replace").strip()
+        if not d or d["態"] != "開著" or not 底.startswith(d["版"][:7]):
+            return []
+        return [(t, r) for t, r in zip(題們, 常駐解題.問(題們, d["紋"])) if r is not None]
+    except Exception:
+        return []
+
+
 def _事實表子程序(題們):
     sys.path[:] = [str(最新目錄)] + [p for p in sys.path if p != str(服務目錄 / "工具")]
     import io
@@ -240,9 +264,7 @@ def _事實表子程序(題們):
         try:
             with contextlib.redirect_stdout(io.StringIO()):
                 r = 事實表答(題)
-            答 = r.get("答") if r.get("判") == "答" else None
-            過程 = [f"路：事實表 · {r.get('來源') or '—'}"] + [x for x in str(r.get("表") or "").splitlines() if x.strip()]
-            out[題] = [None if 答 is None else str(答), None if 答 is not None else str(r.get("因") or "沒有讀出答案"), 過程]
+            out[題] = list(_整理答(r))
         except Exception as e:
             out[題] = [None, f"事實表執行出錯：{type(e).__name__}", []]
     sys.stdout.write(json.dumps(out, ensure_ascii=False))
@@ -253,6 +275,11 @@ _事實表快取 = {}
 
 def 預跑事實表(題們):
     英 = [t for t in 題們 if not 是中文(t)]
+    if not 英:
+        return
+    for t, r in _問常駐(英):
+        _事實表快取[t] = _整理答(r)
+    英 = [t for t in 英 if t not in _事實表快取]
     if not 英:
         return
     try:
