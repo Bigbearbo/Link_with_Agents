@@ -361,7 +361,7 @@ def 回覆(text, 來源="", 房間=""):
     # 使用者 12-19 07:51：回答前先說版本（版本表.py；同號＝同程式，不用重跑）
     if any(not 是中文(t) for t in 題們):
         try:
-            號 = subprocess.run(["git", "-C", str(最新樹), "log", "-1", "--format=%h %cd", "--date=format:%m-%d %H:%M"], capture_output=True, timeout=20,
+            號 = subprocess.run(["git", "-C", str(最新樹), "log", "-1", "--format=%cd_%h", "--date=format:%m%d%H"], capture_output=True, timeout=20,
                                creationflags=0x08000000 if os.name == "nt" else 0).stdout.decode("utf-8", "replace").strip()
             頭 += f"｜最新版 {號}"
         except Exception as e:
