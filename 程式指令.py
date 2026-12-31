@@ -277,6 +277,8 @@ def 預跑事實表(題們):
     英 = [t for t in 題們 if not 是中文(t)]
     if not 英:
         return
+    if len(_事實表快取) > 2000:
+        _事實表快取.clear()
     for t, r in _問常駐(英):
         _事實表快取[t] = _整理答(r)
     英 = [t for t in 英 if t not in _事實表快取]
@@ -302,7 +304,7 @@ def 解一題(題):
     if 是中文(題):
         return 解中文(題)
     if 題 in _事實表快取:
-        return _事實表快取.pop(題)
+        return _事實表快取[題]          # 不拿掉：兩個人同時問同一題，先拿的會害後面那個改走舊路（Dot 01-01）；每次預跑都會重問蓋過去
     return 解英文(題)
 
 
@@ -403,7 +405,14 @@ def AI問(誰, text, 來源=""):
         return None
     誰 = re.sub(r'[\\/:*?"<>|\s]+', "", str(誰))[:20] or "不知道是誰"
     AI回覆夾.mkdir(parents=True, exist_ok=True)
-    出 = AI回覆夾 / f"{誰}_{time.strftime('%m%d_%H%M%S')}.txt"
+    出, k = AI回覆夾 / f"{誰}_{time.strftime('%m%d_%H%M%S')}.txt", 1
+    while True:          # 同一秒兩筆：第二筆叫 _2，不蓋掉前一筆（Dot 01-01）
+        try:
+            出.with_suffix(".佔位").open("x").close()
+            break
+        except FileExistsError:
+            k += 1
+            出 = AI回覆夾 / f"{誰}_{time.strftime('%m%d_%H%M%S')}_{k}.txt"
 
     def 跑():
         try:
@@ -421,6 +430,7 @@ def AI問(誰, text, 來源=""):
         暫 = 出.with_suffix(".tmp")
         暫.write_text(文 + "\n", encoding="utf-8", newline="\r\n")
         os.replace(暫, 出)
+        出.with_suffix(".佔位").unlink(missing_ok=True)
     threading.Thread(target=跑).start()          # 不設 daemon：自己單獨跑這支時要等它寫完
     return str(出)
 
