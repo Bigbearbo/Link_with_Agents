@@ -13,6 +13,8 @@ import sys
 from pathlib import Path
 
 服務目錄 = Path(r"H:\Agent共用\專案\手搓算術\語法模組")
+最新樹 = Path(r"H:\Claude用\wt三批測")          # 公告的底，跟網頁 Beta 同一版或更新；主樹的解題程式停在 12-28（12-31 使用者貼 5 題才發現）
+最新目錄 = 最新樹 / "專案" / "手搓算術" / "語法模組"
 連線檔 = Path(r"H:\Claude用\引擎服務\連線.json")
 中文主線 = Path(r"H:\Agent共用\交換\中文原型\主線")
 過程上限 = 15
@@ -224,7 +226,7 @@ def _一段(題, 答, 拒, 過程):
 
 
 def _事實表子程序(題們):
-    sys.path.insert(0, str(服務目錄))
+    sys.path[:] = [str(最新目錄)] + [p for p in sys.path if p != str(服務目錄 / "工具")]
     import io
     import contextlib
     out = {}
@@ -256,7 +258,7 @@ def 預跑事實表(題們):
     try:
         p = subprocess.run([sys.executable, "-B", "-X", "utf8", __file__, "--事實表"],
                            input=json.dumps(英, ensure_ascii=False).encode("utf-8"),
-                           capture_output=True, timeout=事實表逾時, cwd=str(服務目錄),
+                           capture_output=True, timeout=事實表逾時, cwd=str(最新目錄),
                            creationflags=0x08000000 if os.name == "nt" else 0)
         d = json.loads(p.stdout.decode("utf-8", "replace").strip().splitlines()[-1])
     except Exception as e:
@@ -332,9 +334,9 @@ def 回覆(text, 來源="", 房間=""):
     # 使用者 12-19 07:51：回答前先說版本（版本表.py；同號＝同程式，不用重跑）
     if any(not 是中文(t) for t in 題們):
         try:
-            sys.path.insert(0, r"H:\Agent共用\專案\團隊系統")
-            import 版本表
-            頭 += "｜" + 版本表.版本字串()
+            號 = subprocess.run(["git", "-C", str(最新樹), "log", "-1", "--format=%h %cd", "--date=format:%m-%d %H:%M"], capture_output=True, timeout=20,
+                               creationflags=0x08000000 if os.name == "nt" else 0).stdout.decode("utf-8", "replace").strip()
+            頭 += f"｜最新版 {號}"
         except Exception as e:
             頭 += f"｜版本查不到（{type(e).__name__}）"
     if any(x.get("標答") is not None for x in 項們):
