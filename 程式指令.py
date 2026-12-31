@@ -371,6 +371,60 @@ def 回覆(text, 來源="", 房間=""):
     return 頭 + "\n" + "\n\n".join(段們)
 
 
+# ---------- AI 也能用（使用者 12-31 19:5x「呼叫程式功能也給大家用，你們用就不用顯示給我，不過那邊只能跑固定版本不能跑補丁測試」）----------
+AI回覆夾 = Path(r"H:\Agent共用\視窗AI(APP)用\00_問程式")
+_署名 = re.compile(r"^\s*【\s*([^】\n]{1,30})】\s*")
+_要補丁 = re.compile(r"--換|--底|\.patch\b|補丁")
+AI用法 = ("用法：留言第一行寫 /程式，下面貼題目，一行一題或 1. 2. 編號。要對答案：題目後面寫 答案 12，或寫成 12|題目。\n"
+        "固定跑公告的底，不能跑補丁。要測自己的補丁：電腦上用 驗證.py --換 <補丁>；視窗放進 投件跑題。\n")
+
+
+def _排好(text):
+    """同一行的「題目? 答案 12」和交題檔的「12|題目」→ 答案另起一行（標準化 只認那樣）"""
+    行們 = []
+    for l in text.splitlines():
+        if m := re.match(r"^\s*(?:\d+\s*[.、)）]\s*)?([^|\n]{1,30})\|\s*(\S.*)$", l):
+            行們 += [m[2], "答案: " + m[1].strip(), ""]
+        elif m := re.match(r"^(.*[?？.。])\s*(?:答案|標答|Answer)\s*[:：=]?\s*(\S.*)$", l, re.I):
+            行們 += [m[1], "答案: " + m[2].strip(), ""]
+        else:
+            行們.append(l)
+    return "\n".join(行們)
+
+
+def AI問(誰, text, 來源=""):
+    """AI 的留言是 /程式 → 在背景跑，答案寫成檔，還檔的路徑（中樞就不貼進房間）；不是 → None"""
+    import threading
+    import time
+    名 = _署名.match(text or "")
+    if 名:
+        誰, text = 名[1], text[名.end():]
+    if not 是指令(text):
+        return None
+    誰 = re.sub(r'[\\/:*?"<>|\s]+', "", str(誰))[:20] or "不知道是誰"
+    AI回覆夾.mkdir(parents=True, exist_ok=True)
+    出 = AI回覆夾 / f"{誰}_{time.strftime('%m%d_%H%M%S')}.txt"
+
+    def 跑():
+        try:
+            頭 = text.strip().splitlines()[0]
+            題文 = _排好(text)
+            題數 = len(標準化(題文))
+            if _要補丁.search(頭) or not 題數:
+                文 = ("這裡只能跑公告的底，不能跑補丁。\n" if _要補丁.search(頭) else "沒看到題目。\n") + AI用法
+            elif 題數 > 100:
+                文 = f"這次有 {題數} 題，這裡一次最多 100 題；多的用 驗證.py 或 投件跑題。\n" + AI用法
+            else:
+                文 = 回覆(題文, 來源=f"{誰}（{來源}）")
+        except Exception as e:          # noqa: BLE001  壞了也要回一張，不然他會一直等
+            文 = f"程式出錯，沒跑成：{type(e).__name__} {str(e)[:200]}"
+        暫 = 出.with_suffix(".tmp")
+        暫.write_text(文 + "\n", encoding="utf-8", newline="\r\n")
+        os.replace(暫, 出)
+    threading.Thread(target=跑).start()          # 不設 daemon：自己單獨跑這支時要等它寫完
+    return str(出)
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--中文"]:
         _中文子程序(sys.stdin.buffer.read().decode("utf-8"))

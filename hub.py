@@ -85,6 +85,16 @@ WORK_ROOMS = [("small-pool", "小模型工作群", "deepseek", "nvidia")]   # (i
 import 中樞參數 as 參數  # 使用者 11-21 01:35：可調參數集中在 中樞參數.json（設定頁顯示、AI 讀 H:\Agent共用\中樞參數.md）
 MAX_HOPS = 4  # 每則使用者訊息後，AI 之間用 @名字 互相點名最多接力幾次
 import 程式指令  # noqa: E402  使用者 12-15 09:50：/程式＝解題服務入口
+
+
+def AI問程式(誰, text, 來源):
+    """不是 /程式 → None。每次重載：改 程式指令 不用重開中樞。"""
+    if "程式" not in (text or "")[:60]:
+        return None
+    import importlib
+    return importlib.reload(程式指令).AI問(誰, text, 來源)
+
+
 import 延遲合併  # noqa: E402  工單 #273：待討論回覆先收著，等一段時間沒新的再合併叫醒
 import 遮考題  # noqa: E402  使用者 12-24 07:09：貼題組自動藏
 import 指令解析  # noqa: E402  12-18：聊天指令別名表／寄信／一人回／開關先回（純函式，測_中樞指令.py）
@@ -1595,6 +1605,10 @@ class Hub:
                             log(f"[{room.name}] 電腦Codex 同一派單第二次回覆（共用區），略過")
                             sw.archive(path)
                             continue
+                    if 回 := AI問程式(sender, body, "共用區"):          # AI 留言 /程式：答案寫成檔給他，不貼進房間（使用者 12-31 19:5x）
+                        log(f"{sender} 問程式 → {回}")
+                        sw.archive(path)
+                        continue
                     room.add(sender, body, "共用區")
                     sw.archive(path)
                     if to != "none":
@@ -2283,6 +2297,8 @@ def make_handler(hub):
                         return self._json({"ok": True, "duplicate": True})
                 if not text:
                     return self._json({"ok": False})
+                if 回 := AI問程式(who, text, "留言"):          # AI 留言 /程式：答案寫成檔，不貼進房間（使用者 12-31 19:5x）
+                    return self._json({"ok": True, "回在": 回})
                 _nm = lambda s: re.sub(r"[\s*_`#>\-]", "", str(s or ""))[:400]   # 11-20 07:04／07:06：輝達同一段一則有粗體一則沒有 → 去掉排版符號再比
                 same = [m for m in room.transcript[-6:] if m.get("who") == who and _nm(text) in (_nm(m.get("text")), _nm(m.get("raw")))]
                 if same:   # 同一位、同一段話，從不同管道（發送箱＋群組.py）各送一次：只貼一次
