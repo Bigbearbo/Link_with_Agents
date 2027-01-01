@@ -402,6 +402,23 @@ class Alarm:
             out.append((owners, "大量刪檔", rels, f"10 分鐘內共用區刪掉 {len(rels)} 個檔，主要在 {where}。"))
             self.mass_until = now + self.WINDOW
         hits = [(k, "被刪除" + ("（搬移）" if exempt.get(k) == "搬移" else "")) for k in gone_all if sens(k)]
+        # 使用者 2027-01-01 16:22「系統提醒錯誤就改一下，我看他一直說這條」：當天 9 次都是 OWNER.txt 跟著整夾被收走，沒有一次是真的。
+        # 只放過 OWNER.txt、整夾都不在了、而且（在 暫存/ 底下，或同夾其他檔都確定搬走／進垃圾桶）。放過的照樣記進告警紀錄。
+        # 單獨少一個 OWNER.txt（夾還在）、其他敏感檔、縮小一半：照舊立即告警；大量刪檔那條也沒動。
+        def 整夾收走(k):
+            夾 = k[:-len("OWNER.txt")]
+            if not k.endswith("/OWNER.txt") or os.path.exists(os.path.join(SHARED, 夾)):
+                return False
+            return k.startswith("暫存/") or all(exempt.get(x) in ("搬移", "進垃圾桶") for x in prev if x.startswith(夾))
+        收走 = [k for k, _ in hits if 整夾收走(k)]
+        if 收走:
+            hits = [h for h in hits if h[0] not in 收走]
+            try:
+                with open(ALARM_LOG, "a", encoding="utf-8") as f:
+                    f.write(json.dumps({"時間": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)), "類": "放過",
+                                        "檔數": len(收走), "原因": {"OWNER.txt 跟著整夾收走": len(收走)}, "路徑": 收走[:20]}, ensure_ascii=False) + "\n")
+            except OSError:
+                pass
         for k, v in snap.items():
             old = prev.get(k)
             if old and len(old) > 2 and len(v) > 2 and old[2] >= 200 and v[2] < old[2] * 0.5 and sens(k):
